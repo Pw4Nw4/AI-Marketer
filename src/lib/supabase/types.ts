@@ -1,18 +1,10 @@
 /**
- * Supabase generated types placeholder.
+ * Supabase type placeholder.
  *
- * Generate the real file with:
- *   pnpm db:types
- *
- * This shape is just enough to keep TypeScript happy until you run the generator.
+ * F09 Reach ships without generated database types so the app works before a
+ * Supabase project exists. `any` keeps the client usable with the hand-written
+ * migrations in `supabase/migrations`. After linking a project, replace this
+ * file with `supabase gen types typescript --local > src/lib/supabase/types.ts`.
  */
-export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
-
-export type Database = {
-  public: {
-    Tables: Record<string, { Row: Record<string, unknown>; Insert: Record<string, unknown>; Update: Record<string, unknown> }>;
-    Views: Record<string, { Row: Record<string, unknown> }>;
-    Functions: Record<string, { Args: Record<string, unknown>; Returns: unknown }>;
-    Enums: Record<string, string>;
-  };
-};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Database = any;

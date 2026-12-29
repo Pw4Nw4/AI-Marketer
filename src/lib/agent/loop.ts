@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { anthropic, cachedSystem, MODELS, addUsage, emptyUsage, estimateCost } from "@/lib/anthropic";
+import { getAnthropic, cachedSystem, MODELS, addUsage, emptyUsage, estimateCost } from "@/lib/anthropic";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { AGENT_MASTER_SYSTEM } from "@/lib/prompts/system/agent-master";
 import { renderBusinessContext } from "@/lib/prompts/render";
@@ -50,6 +50,19 @@ export async function advanceRun(runId: string): Promise<StepOutcome> {
     .select("*")
     .eq("id", ctx.businessId)
     .single();
+
+  // Enforce the per-business daily agent budget across all runs.
+  const dailyBudgetUsd = Math.max(0, Number((business as any)?.daily_agent_budget_usd ?? 5));
+  const budgetSince = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const { data: recentRuns } = await supabase
+    .from("agent_runs")
+    .select("id, cost_usd")
+    .eq("business_id", ctx.businessId)
+    .gte("created_at", budgetSince);
+  const otherSpendToday = ((recentRuns ?? []) as Array<{ id: string; cost_usd: unknown }>)
+    .filter((r) => r.id !== runId)
+    .reduce((sum, r) => sum + Number(r.cost_usd ?? 0), 0);
+
   const { data: icp } = await supabase
     .from("icp_profiles")
     .select("*")
@@ -109,11 +122,16 @@ export async function advanceRun(runId: string): Promise<StepOutcome> {
       await markComplete(supabase, runId, "max_steps");
       return "max_steps";
     }
+    if (otherSpendToday + totalCost >= dailyBudgetUsd) {
+      await persistRunCounters(supabase, runId, stepNumber, totalUsage, totalCost);
+      await markComplete(supabase, runId, "daily_budget_reached");
+      return "complete";
+    }
 
     const callStart = Date.now();
     let response: Anthropic.Messages.Message;
     try {
-      response = await anthropic.messages.create({
+      response = await getAnthropic().messages.create({
         model: MODELS.primary,
         max_tokens: MAX_TOKENS,
         temperature: 0.4,

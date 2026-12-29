@@ -20,7 +20,7 @@ export async function scrape(url: string): Promise<ScrapeResult> {
   return retry(async () => {
     const res = await fetch(url, {
       headers: {
-        "user-agent": "AI-Marketer/0.1 (+https://github.com/Pw4Nw4/ai-marketer)",
+        "user-agent": "F09Reach/0.2 (+https://github.com/Pw4Nw4/AI-Marketer)",
         accept: "text/html,application/xhtml+xml",
       },
       signal: AbortSignal.timeout(15000),

@@ -9,11 +9,20 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("email_drafts")
-    .update({ status: "rejected" })
+    .update({
+      status: "rejected",
+      auto_approved: false,
+      approval_required: true,
+      hold_reason: null,
+      scheduled_at: null,
+    })
     .eq("id", id)
-    .eq("status", "pending_approval");
+    .in("status", ["pending_approval", "held"])
+    .select("id")
+    .maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!data) return NextResponse.json({ error: "not_found_or_already_processed" }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

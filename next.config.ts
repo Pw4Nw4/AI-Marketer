@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "2mb",
     },
   },
-  serverExternalPackages: ["@mozilla/readability", "jsdom", "cheerio"],
+  serverExternalPackages: ["@mozilla/readability", "jsdom", "cheerio", "imapflow", "mailparser"],
 };
 
 export default nextConfig;

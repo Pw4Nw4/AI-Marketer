@@ -3,7 +3,7 @@ import type { ToolDef } from "@/lib/agent/types";
 export const queueEmailTool: ToolDef = {
   name: "queue_email",
   description:
-    "Set a desired send time on a draft. The draft remains pending_approval — only a human approval moves it to 'approved' and makes send-tick pick it up.",
+    "Manual mode only: set a desired send time for a draft that is pending approval or held. The draft remains pending approval; only the operator can approve it. Do not call this for Autopilot drafts, which are scheduled automatically.",
   input_schema: {
     type: "object",
     properties: {
@@ -28,10 +28,17 @@ export const queueEmailTool: ToolDef = {
       .update({ scheduled_at: scheduledAt })
       .eq("id", draftId)
       .eq("business_id", businessId)
+      .eq("auto_approved", false)
+      .in("status", ["pending_approval", "held"])
       .select("id, scheduled_at, status")
       .maybeSingle();
     if (error) return { ok: false, error: error.message };
-    if (!data) return { ok: false, error: "draft not found" };
+    if (!data) {
+      return {
+        ok: false,
+        error: "draft not found or not editable (Autopilot drafts are scheduled automatically)",
+      };
+    }
     return { ok: true, result: data };
   },
 };

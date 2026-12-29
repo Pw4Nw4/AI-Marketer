@@ -1,4 +1,4 @@
-project_id = "ai-marketer"
+project_id = "f09-reach"
 
 [api]
 enabled = true
@@ -51,3 +51,14 @@ enable_confirmations = false
 enabled = true
 policy = "oneshot"
 inspector_port = 8083
+
+# The cron functions are cron drivers. pg_cron authenticates with the shared
+# INTERNAL_AGENT_TICK_SECRET bearer token, which the functions verify.
+[functions.agent-tick]
+verify_jwt = false
+
+[functions.send-tick]
+verify_jwt = false
+
+[functions.reply-tick]
+verify_jwt = false

@@ -1,13 +1,19 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { env } from "./env";
 
-export const anthropic = new Anthropic({
-  apiKey: env.ANTHROPIC_API_KEY,
-});
+let _anthropic: Anthropic | null = null;
+
+/** Lazily create the Claude client so importing this module never needs the key. */
+export function getAnthropic(): Anthropic {
+  if (!_anthropic) {
+    _anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  }
+  return _anthropic;
+}
 
 export const MODELS = {
-  primary: env.ANTHROPIC_MODEL_PRIMARY,
-  cheap: env.ANTHROPIC_MODEL_CHEAP,
+  primary: process.env.ANTHROPIC_MODEL_PRIMARY || "claude-opus-4-7",
+  cheap: process.env.ANTHROPIC_MODEL_CHEAP || "claude-haiku-4-5",
 } as const;
 
 export type TaskKind =

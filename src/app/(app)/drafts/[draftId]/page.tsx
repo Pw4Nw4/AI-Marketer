@@ -1,8 +1,13 @@
 import { notFound, redirect } from "next/navigation";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Mail } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/ui/page-header";
 import { requireUser } from "@/lib/auth/require-user";
 import { DraftEditor } from "@/components/drafts/draft-editor";
+import { draftStatusTone, humanize } from "@/lib/ui/present";
+
+export const metadata = { title: "Draft" };
 
 export default async function DraftDetail({ params }: { params: Promise<{ draftId: string }> }) {
   const { draftId } = await params;
@@ -12,6 +17,7 @@ export default async function DraftDetail({ params }: { params: Promise<{ draftI
     .from("businesses")
     .select("id")
     .eq("owner_id", user.id)
+    .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
   if (!business) redirect("/onboarding");
@@ -29,30 +35,48 @@ export default async function DraftDetail({ params }: { params: Promise<{ draftI
     .maybeSingle();
   if (!draft) notFound();
 
+  const status = draft.status as string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const lead = draft.lead as any;
+
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">{draft.subject as string}</h1>
-          <p className="text-sm text-muted-foreground">
-            to {(draft.lead as any)?.contact_name ?? (draft.lead as any)?.contact_email ?? "—"} ·{" "}
-            {(draft.lead as any)?.company_name}
-          </p>
-        </div>
-        <Badge variant="outline">{draft.status as string}</Badge>
-      </div>
+      <PageHeader
+        backHref="/drafts"
+        backLabel="All drafts"
+        title={(draft.subject as string) || "Email draft"}
+        description={
+          <>
+            To {lead?.contact_name ?? lead?.contact_email ?? "—"} · {lead?.company_name ?? "Unknown company"}
+          </>
+        }
+        actions={
+          <Badge variant={draftStatusTone(status)} className="px-3 py-1.5 text-xs">
+            {humanize(status)}
+          </Badge>
+        }
+      />
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Draft</CardTitle>
-        </CardHeader>
+        <div className="flex items-center justify-between gap-3 border-b border-border/70 px-5 py-4 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent text-accent-foreground">
+              <Mail className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <h2 className="font-display text-[17px] font-semibold tracking-[-0.02em] text-ink">Draft content</h2>
+          </div>
+          {lead?.fit_score != null && (
+            <span className="text-xs font-medium text-muted-foreground">Lead fit {lead.fit_score as number}</span>
+          )}
+        </div>
         <CardContent>
           <DraftEditor
             draftId={draft.id as string}
             initialSubject={draft.subject as string}
             initialBody={draft.body_markdown as string}
-            status={draft.status as string}
-            recipient={(draft.lead as any)?.contact_email ?? null}
+            status={status}
+            holdReason={(draft.hold_reason as string | null) ?? null}
+            recipient={lead?.contact_email ?? null}
           />
         </CardContent>
       </Card>

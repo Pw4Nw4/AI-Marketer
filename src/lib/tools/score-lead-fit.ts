@@ -1,5 +1,5 @@
 import type { ToolDef } from "@/lib/agent/types";
-import { anthropic, MODELS } from "@/lib/anthropic";
+import { getAnthropic, MODELS } from "@/lib/anthropic";
 import { safeJsonParse } from "@/lib/prompts/render";
 
 const SYSTEM = `You are a lead-fit scorer. You will be given:
@@ -57,7 +57,7 @@ export const scoreLeadFitTool: ToolDef = {
       },
     });
 
-    const res = await anthropic.messages.create({
+    const res = await getAnthropic().messages.create({
       model: MODELS.cheap,
       max_tokens: 256,
       temperature: 0,
@@ -66,8 +66,8 @@ export const scoreLeadFitTool: ToolDef = {
     });
 
     const text = res.content
-      .filter((b): b is { type: "text"; text: string } => b.type === "text")
-      .map((b) => b.text)
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .filter(Boolean)
       .join("\n");
     const parsed = safeJsonParse<{ score: number; reasoning: string }>(text);
     if (!parsed) return { ok: false, error: `score_parse_failed: ${text.slice(0, 200)}` };

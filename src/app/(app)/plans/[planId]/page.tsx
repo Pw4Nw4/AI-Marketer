@@ -2,7 +2,11 @@ import { notFound, redirect } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/ui/page-header";
 import { requireUser } from "@/lib/auth/require-user";
+import { formatDate, humanize, planStatusTone } from "@/lib/ui/present";
+
+export const metadata = { title: "Marketing plan" };
 
 export default async function PlanDetail({ params }: { params: Promise<{ planId: string }> }) {
   const { planId } = await params;
@@ -24,19 +28,32 @@ export default async function PlanDetail({ params }: { params: Promise<{ planId:
   if (!plan) notFound();
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold">{(plan.title as string) ?? "Plan"}</h1>
-          <p className="text-sm text-muted-foreground">Version {plan.version as number}</p>
-        </div>
-        <Badge variant={plan.status === "active" ? "success" : "secondary"}>
-          {plan.status as string}
-        </Badge>
-      </div>
+    <div className="mx-auto max-w-4xl space-y-6">
+      <PageHeader
+        backHref="/plans"
+        backLabel="All plans"
+        title={(plan.title as string) ?? "Marketing plan"}
+        description={
+          <>
+            Version {plan.version as number}
+            {plan.created_at ? ` · Created ${formatDate(plan.created_at as string)}` : ""}
+          </>
+        }
+        actions={
+          <Badge variant={planStatusTone(plan.status as string)} className="px-3 py-1.5 text-xs">
+            {humanize(plan.status as string)}
+          </Badge>
+        }
+      />
       <Card>
-        <CardContent className="prose prose-sm max-w-none p-6 dark:prose-invert">
-          {plan.markdown ? <ReactMarkdown>{plan.markdown as string}</ReactMarkdown> : <p>No content.</p>}
+        <CardContent className="p-5 sm:p-8">
+          {plan.markdown ? (
+            <div className="rich-text">
+              <ReactMarkdown>{plan.markdown as string}</ReactMarkdown>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">No content.</p>
+          )}
         </CardContent>
       </Card>
     </div>

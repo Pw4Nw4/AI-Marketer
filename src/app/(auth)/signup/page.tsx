@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { createClient } from "@/lib/supabase/browser";
+import { AlertCircle, ArrowRight, Loader2 } from "lucide-react";
+import { createClient, supabaseBrowserConfigured } from "@/lib/supabase/browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AuthShell } from "@/components/auth/auth-shell";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -18,19 +19,31 @@ export default function SignupPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!supabaseBrowserConfigured) {
+      setError(
+        "F09 Reach is not connected to Supabase yet. Add your Supabase keys to .env.local, then restart the app.",
+      );
+      return;
+    }
     setLoading(true);
     setError(null);
-    const supabase = createClient();
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
+    let errorMessage: string | null = null;
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
+        },
+      });
+      errorMessage = error?.message ?? null;
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : "Sign up failed";
+    }
     setLoading(false);
-    if (error) {
-      setError(error.message);
+    if (errorMessage) {
+      setError(errorMessage);
       return;
     }
     router.push("/onboarding");
@@ -38,48 +51,84 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Create account</CardTitle>
-          <CardDescription>Start your AI marketing engine.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={onSubmit} className="space-y-4">
+    <AuthShell>
+      <div className="animate-rise">
+        <p className="text-sm font-semibold text-primary">Start free</p>
+        <h1 className="mt-2 font-display text-[34px] font-semibold leading-[1.05] tracking-[-0.04em] text-ink">
+          Create your workspace
+        </h1>
+        <p className="mt-2 text-[15px] leading-6 text-muted-foreground">
+          Tell us about your business. We&apos;ll help with the buyers, the plan, and the first draft.
+        </p>
+
+        <div className="mt-8 rounded-3xl border border-border/80 bg-white p-5 shadow-card sm:p-7">
+          {!supabaseBrowserConfigured && (
+            <p className="mb-5 flex items-start gap-2.5 rounded-2xl border border-warning/20 bg-warning/[0.07] p-3.5 text-xs leading-5 text-warning">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Backend not connected. Add your Supabase and AI keys to <code className="font-semibold">.env.local</code>,
+                then restart the app.
+              </span>
+            </p>
+          )}
+          <form onSubmit={onSubmit} className="space-y-5">
             <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
+              <Label htmlFor="email">Work email</Label>
               <Input
                 id="email"
                 type="email"
                 required
+                autoComplete="email"
+                placeholder="you@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="password">Password</Label>
+                <span className="text-xs text-muted-foreground">At least 8 characters</span>
+              </div>
               <Input
                 id="password"
                 type="password"
                 required
                 minLength={8}
+                autoComplete="new-password"
+                placeholder="Choose a password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
             </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" disabled={loading} className="w-full">
-              {loading ? "Creating…" : "Create account"}
+            {error && (
+              <p role="alert" className="flex items-start gap-2 rounded-xl bg-destructive/[0.07] px-3.5 py-3 text-sm leading-5 text-destructive">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={loading} size="lg" className="w-full">
+              {loading ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Creating account…
+                </>
+              ) : (
+                <>
+                  Create account
+                  <ArrowRight className="ml-2 h-4 w-4" />
+                </>
+              )}
             </Button>
-            <p className="text-center text-sm text-muted-foreground">
-              Have an account?{" "}
-              <Link href="/login" className="underline">
-                Sign in
-              </Link>
-            </p>
           </form>
-        </CardContent>
-      </Card>
-    </main>
+        </div>
+
+        <p className="mt-6 text-center text-sm text-muted-foreground">
+          Already have an account?{" "}
+          <Link href="/login" className="font-semibold text-primary underline-offset-4 hover:underline">
+            Sign in
+          </Link>
+        </p>
+      </div>
+    </AuthShell>
   );
 }

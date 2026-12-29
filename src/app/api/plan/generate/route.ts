@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { anthropic, cachedSystem, MODELS } from "@/lib/anthropic";
+import { getAnthropic, cachedSystem, MODELS } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
 import { PLAN_STRATEGIST_SYSTEM } from "@/lib/prompts/system/plan-strategist";
 import { renderBusinessContext, safeJsonParse } from "@/lib/prompts/render";
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
 
   const ctx = renderBusinessContext(business, icp);
 
-  const response = await anthropic.messages.create({
+  const response = await getAnthropic().messages.create({
     model: MODELS.primary,
     max_tokens: 4096,
     temperature: 0.4,
@@ -50,8 +50,8 @@ export async function POST(req: Request) {
   });
 
   const text = response.content
-    .filter((b): b is { type: "text"; text: string } => b.type === "text")
-    .map((b) => b.text)
+    .map((b) => (b.type === "text" ? b.text : ""))
+    .filter(Boolean)
     .join("\n");
 
   const plan = safeJsonParse<{

@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Sparkles } from "lucide-react";
+import { AlertCircle, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export function StartAgentButton({ businessId }: { businessId: string }) {
@@ -29,12 +29,17 @@ export function StartAgentButton({ businessId }: { businessId: string }) {
   }
 
   return (
-    <div className="flex flex-col items-end gap-1">
-      <Button onClick={start} disabled={loading} size="lg">
-        <Sparkles className="mr-2 h-4 w-4" />
+    <div className="flex flex-col items-start gap-1.5 sm:items-end">
+      <Button onClick={start} disabled={loading} size="lg" className="w-full sm:w-auto">
+        {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
         {loading ? "Starting…" : "Run agent"}
       </Button>
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+          <AlertCircle className="h-3.5 w-3.5" />
+          {error}
+        </p>
+      )}
     </div>
   );
 }

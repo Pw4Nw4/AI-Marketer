@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { AlertCircle, CheckCircle2, Loader2, Save } from "lucide-react";
 import { createClient } from "@/lib/supabase/browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,14 +25,16 @@ export function BusinessSettingsForm({ business }: { business: Business }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setLoading(true);
     setSaved(false);
+    setError(null);
     const fd = new FormData(e.currentTarget);
     const supabase = createClient();
-    await supabase
+    const { error: updateError } = await supabase
       .from("businesses")
       .update({
         name: String(fd.get("name") ?? "").trim(),
@@ -45,15 +48,31 @@ export function BusinessSettingsForm({ business }: { business: Business }) {
       })
       .eq("id", business.id);
     setLoading(false);
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
     setSaved(true);
     router.refresh();
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4">
-      <Field name="name" label="Name" defaultValue={business.name} />
-      <Field name="website_url" label="Website" defaultValue={business.website_url ?? ""} />
-      <Field name="industry" label="Industry" defaultValue={business.industry ?? ""} />
+    <form
+      onSubmit={onSubmit}
+      onChange={() => {
+        setSaved(false);
+        setError(null);
+      }}
+      className="space-y-5"
+    >
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field name="name" label="Name" defaultValue={business.name} />
+        <Field name="website_url" label="Website" defaultValue={business.website_url ?? ""} type="url" placeholder="https://" />
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field name="industry" label="Industry" defaultValue={business.industry ?? ""} placeholder="B2B SaaS / Agency / D2C" />
+        <Field name="target_region" label="Target region" defaultValue={business.target_region ?? ""} placeholder="US / EU / Global" />
+      </div>
       <div className="space-y-2">
         <Label htmlFor="description">Description</Label>
         <Textarea
@@ -61,22 +80,45 @@ export function BusinessSettingsForm({ business }: { business: Business }) {
           name="description"
           rows={3}
           defaultValue={business.description ?? ""}
+          placeholder="One paragraph: who you serve and what you do."
         />
       </div>
-      <Field name="primary_offer" label="Primary offer" defaultValue={business.primary_offer ?? ""} />
-      <Field name="pricing_model" label="Pricing model" defaultValue={business.pricing_model ?? ""} />
-      <Field name="target_region" label="Target region" defaultValue={business.target_region ?? ""} />
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field
+          name="primary_offer"
+          label="Primary offer"
+          defaultValue={business.primary_offer ?? ""}
+          placeholder="e.g. Done-for-you cold email setup"
+        />
+        <Field name="pricing_model" label="Pricing model" defaultValue={business.pricing_model ?? ""} placeholder="e.g. $499/mo flat" />
+      </div>
       <Field
         name="daily_agent_budget_usd"
         label="Daily agent budget (USD)"
         type="number"
         defaultValue={String(business.daily_agent_budget_usd ?? 5)}
       />
-      <div className="flex items-center gap-3">
+
+      {error && (
+        <p role="alert" className="flex items-start gap-2 rounded-xl bg-destructive/[0.07] px-3.5 py-3 text-sm leading-5 text-destructive">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="break-words">{error}</span>
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3 border-t border-border/70 pt-5">
         <Button type="submit" disabled={loading}>
-          {loading ? "Saving…" : "Save"}
+          {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : <Save className="mr-2 h-4 w-4" aria-hidden="true" />}
+          {loading ? "Saving…" : "Save profile"}
         </Button>
-        {saved && <span className="text-sm text-emerald-600">Saved.</span>}
+        <span role="status" aria-live="polite" className="inline-flex items-center gap-1.5 text-sm font-medium text-success">
+          {saved && (
+            <>
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              Saved.
+            </>
+          )}
+        </span>
       </div>
     </form>
   );
@@ -87,16 +129,18 @@ function Field({
   label,
   defaultValue,
   type = "text",
+  placeholder,
 }: {
   name: string;
   label: string;
   defaultValue: string;
   type?: string;
+  placeholder?: string;
 }) {
   return (
     <div className="space-y-2">
       <Label htmlFor={name}>{label}</Label>
-      <Input id={name} name={name} type={type} defaultValue={defaultValue} />
+      <Input id={name} name={name} type={type} defaultValue={defaultValue} placeholder={placeholder} />
     </div>
   );
 }

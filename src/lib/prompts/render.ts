@@ -8,6 +8,10 @@ type BusinessLike = {
   primary_offer?: string | null;
   pricing_model?: string | null;
   target_region?: string | null;
+  autopilot_enabled?: boolean | null;
+  sending_paused?: boolean | null;
+  autopilot_daily_email_limit?: number | null;
+  autopilot_min_fit_score?: number | null;
 };
 
 type IcpLike = {
@@ -40,6 +44,24 @@ export function renderBusinessContext(business: BusinessLike, icp?: IcpLike | nu
   if (business.brand_voice && Object.keys(business.brand_voice).length) {
     lines.push(`- Brand voice: ${JSON.stringify(business.brand_voice)}`);
   }
+
+  if (business.autopilot_enabled && !business.sending_paused) {
+    lines.push(
+      "- Outreach mode: Autopilot ON. Compliant drafts are auto-approved, queued, and sent automatically within the daily limit. Drafts that fail a safety check are held for human review.",
+    );
+  } else if (business.autopilot_enabled && business.sending_paused) {
+    lines.push(
+      "- Outreach mode: Autopilot is ON but the operator paused sending. Drafts wait as pending approval; do not call queue_email.",
+    );
+  } else {
+    lines.push(
+      "- Outreach mode: Manual approval. Every draft waits for the operator before sending.",
+    );
+  }
+  lines.push(`- Minimum fit score for drafting: ${business.autopilot_min_fit_score ?? 70}`);
+  lines.push(
+    `- Daily email limit: ${business.autopilot_daily_email_limit ?? 20} emails per 24 hours`,
+  );
 
   if (icp) {
     lines.push("");

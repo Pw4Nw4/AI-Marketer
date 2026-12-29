@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { AUTOPILOT_GOAL, AUTOPILOT_MAX_STEPS } from "@/lib/agent/scheduler";
 
 const Body = z.object({
   business_id: z.string().uuid(),
@@ -26,18 +27,30 @@ export async function POST(req: Request) {
     .maybeSingle();
   if (!business) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
+  // Avoid stacking duplicate batches: clicking Run while a run is active
+  // returns the active run instead of creating a second one.
+  const { data: activeRun } = await supabase
+    .from("agent_runs")
+    .select("id")
+    .eq("business_id", business.id)
+    .in("status", ["scheduled", "running"])
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (activeRun) {
+    return NextResponse.json({ run_id: activeRun.id, existing: true });
+  }
+
   const { data: run, error } = await supabase
     .from("agent_runs")
     .insert({
       business_id: business.id,
       triggered_by: "user",
       triggered_user_id: user.id,
-      goal:
-        parsed.data.goal ??
-        "Find 5-10 high-fit leads matching the active ICP and draft a personalized first-touch email for each. Stop when the batch is complete.",
-      input: { max_steps: parsed.data.max_steps ?? 30 },
+      goal: parsed.data.goal ?? AUTOPILOT_GOAL,
+      input: { max_steps: parsed.data.max_steps ?? AUTOPILOT_MAX_STEPS },
       status: "scheduled",
-      max_steps: parsed.data.max_steps ?? 30,
+      max_steps: parsed.data.max_steps ?? AUTOPILOT_MAX_STEPS,
     })
     .select("id")
     .single();
