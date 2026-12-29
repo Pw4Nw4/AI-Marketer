@@ -15,8 +15,8 @@ const flow = [
   },
   {
     icon: Inbox,
-    title: "Stop when a reply lands",
-    body: "Replies are sorted and every unsent follow-up is cancelled.",
+    title: "Review before anything goes out",
+    body: "You approve each draft and send it from your own mailbox.",
   },
 ];
 
@@ -42,7 +42,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
           </h2>
           <p className="mt-5 max-w-md text-[15px] leading-7 text-white/70">
             F09 Reach finds matching companies, writes personal notes from real evidence, and
-            keeps every send inside your rules.
+            leaves the sending to you.
           </p>
 
           <div className="mt-9 space-y-3">
@@ -71,7 +71,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
 
         <div className="relative flex items-center gap-2 text-xs text-white/65">
           <Check className="h-4 w-4 text-[#7DE3BE]" aria-hidden="true" />
-          Opt-outs stay blocked. Daily limits always apply.
+          Nothing is ever sent for you.
         </div>
       </aside>
 
@@ -94,7 +94,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
         </main>
 
         <p className="px-6 pb-6 text-center text-xs text-muted-foreground">
-          F09 Reach. Find. Write. Send safely.
+          F09 Reach. Find. Write. Review.
         </p>
       </div>
     </div>

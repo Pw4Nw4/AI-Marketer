@@ -15,7 +15,7 @@ create table if not exists public.email_drafts (
   approved_by uuid references auth.users(id) on delete set null,
   approved_at timestamptz,
   scheduled_at timestamptz,
-  generated_in_run uuid references public.agent_runs(id) on delete set null,
+  generated_in_run uuid, -- FK added in 0009, once agent_runs exists
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );

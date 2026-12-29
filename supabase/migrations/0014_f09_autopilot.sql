@@ -44,7 +44,8 @@ create index if not exists email_drafts_due_idx
   on public.email_drafts(status, scheduled_at) where status = 'approved';
 
 -- Record an opt-out by (business, email). Used by the public unsubscribe page,
--- one-click List-Unsubscribe POSTs, and bounce/complaint suppression.
+-- one-click List-Unsubscribe POSTs, and bounce/complaint suppression. Those all run on the
+-- server, so only the service role may call it.
 create or replace function public.record_unsubscribe(
   p_business_id uuid,
   p_email text,
@@ -84,6 +85,8 @@ begin
 end;
 $$;
 
-revoke all on function public.record_unsubscribe(uuid, text, text, text) from public;
-grant execute on function public.record_unsubscribe(uuid, text, text, text)
-  to anon, authenticated, service_role;
+revoke all on function public.record_unsubscribe(uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.record_unsubscribe(uuid, text, text, text) to service_role;
+
+-- From 0011: it reveals whether an address has opted out, so visitors must not call it either.
+revoke all on function public.unsubscribe_token(uuid, text) from public, anon, authenticated;

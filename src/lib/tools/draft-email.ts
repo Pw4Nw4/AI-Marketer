@@ -1,5 +1,6 @@
 import type { ToolDef } from "@/lib/agent/types";
-import { getAnthropic, cachedSystem, MODELS } from "@/lib/anthropic";
+import { getAnthropic, cachedSystem, MODELS, textOf } from "@/lib/anthropic";
+import { sendingEnabled } from "@/lib/env";
 import { EMAIL_COPYWRITER_SYSTEM } from "@/lib/prompts/system/email-copywriter";
 import { renderBusinessContext, safeJsonParse } from "@/lib/prompts/render";
 import {
@@ -14,7 +15,7 @@ import { loadSendingCredentials, providerStatus } from "@/lib/email/providers";
 export const draftEmailTool: ToolDef = {
   name: "draft_email",
   description:
-    "Generate a personalized cold email for a saved lead and persist it. With Autopilot on, a draft that passes all safety checks is automatically approved and queued for the send worker; drafts that fail a check are held for human review. With Autopilot off (or paused), the draft is saved as pending_approval. Provide a concrete personalization hook in the directive (for example, 'reference their new Phoenix location'). The subject and body are written by a copywriter sub-call.",
+    "Generate a personalized cold email for a saved lead and save it as a draft. This never sends anything: the result says whether the draft waits for the operator, is held, or was queued. Provide a concrete personalization hook in the directive (for example, 'reference their new Phoenix location'). The subject and body are written by a copywriter sub-call.",
   input_schema: {
     type: "object",
     properties: {
@@ -47,9 +48,6 @@ export const draftEmailTool: ToolDef = {
     const leadRow = lead as any;
     if (leadRow.status === "replied" || leadRow.status === "contacted" || leadRow.status === "disqualified") {
       return { ok: false, error: `lead_not_draftable:${leadRow.status}` };
-    }
-    if (!leadRow.contact_email) {
-      return { ok: false, error: "lead_has_no_public_email" };
     }
 
     // First-touch only: never create a second draft for the same lead.
@@ -100,15 +98,12 @@ export const draftEmailTool: ToolDef = {
     const res = await getAnthropic().messages.create({
       model: MODELS.primary,
       max_tokens: 512,
-      temperature: 0.7,
       system: [cachedSystem(EMAIL_COPYWRITER_SYSTEM), cachedSystem(ctxBlock)],
       messages: [{ role: "user", content: userPrompt }],
     });
 
-    const text = res.content
-      .map((b) => (b.type === "text" ? b.text : ""))
-      .filter(Boolean)
-      .join("\n");
+    ctx.recordUsage(MODELS.primary, res.usage);
+    const text = textOf(res);
     const draft = safeJsonParse<{ subject: string; body_markdown: string }>(text);
     if (!draft || typeof draft.subject !== "string" || typeof draft.body_markdown !== "string") {
       return { ok: false, error: "copy_parse_failed" };
@@ -131,7 +126,7 @@ export const draftEmailTool: ToolDef = {
       mailingAddress: businessRow.mailing_address ?? null,
     });
 
-    const autopilotOn = !!businessRow.autopilot_enabled && !businessRow.sending_paused;
+    const autopilotOn = sendingEnabled() && !!businessRow.autopilot_enabled && !businessRow.sending_paused;
 
     let status: "approved" | "held" | "pending_approval" = "pending_approval";
     let holdReason: string | null = null;
@@ -155,12 +150,13 @@ export const draftEmailTool: ToolDef = {
       }
 
       if (leadRow.contact_email) {
-        const { data: suppressed } = await supabase
+        const { data: suppressed, error: suppressionError } = await supabase
           .from("unsubscribes")
           .select("id")
           .eq("business_id", businessId)
           .eq("email", String(leadRow.contact_email).toLowerCase())
           .maybeSingle();
+        if (suppressionError) reasons.add("suppression_check_failed");
         if (suppressed) reasons.add("recipient_suppressed");
       }
 
@@ -203,7 +199,9 @@ export const draftEmailTool: ToolDef = {
       ? "Autopilot approved and queued this draft for the send worker."
       : status === "held"
         ? "Autopilot held this draft for human review because it did not pass every check."
-        : businessRow.autopilot_enabled && businessRow.sending_paused
+        : !sendingEnabled()
+          ? "Email sending is off. The draft is waiting for the operator to review and deliver."
+          : businessRow.autopilot_enabled && businessRow.sending_paused
           ? "Sending is paused. The draft was saved as pending approval."
           : "Manual approval mode. The draft was saved as pending approval.";
 

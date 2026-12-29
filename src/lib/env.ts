@@ -23,21 +23,19 @@ const schema = z.object({
   SMTP_USERNAME: z.string().optional(),
   SMTP_PASSWORD: z.string().optional(),
   REPLY_WEBHOOK_SECRET: z.string().optional(),
-  IMAP_HOST: z.string().optional(),
-  IMAP_PORT: z.string().optional(),
-  IMAP_SECURITY: z.enum(["tls", "starttls", "none"]).optional(),
-  IMAP_USERNAME: z.string().optional(),
-  IMAP_PASSWORD: z.string().optional(),
   DEFAULT_FROM_EMAIL: z.string().email().default("hello@example.com"),
   DEFAULT_FROM_NAME: z.string().default("F09 Reach"),
 
   NEXT_PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
-  INTERNAL_AGENT_TICK_SECRET: z.string().min(8).default("dev-secret-change-me"),
+  INTERNAL_AGENT_TICK_SECRET: z.string().min(16),
 });
 
 type Env = z.infer<typeof schema>;
 
-const parsed = schema.safeParse(process.env);
+// A variable left blank ("SMTP_SECURITY=") means "not set", not "set to nothing".
+const parsed = schema.safeParse(
+  Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== "")),
+);
 
 if (!parsed.success) {
   console.error("❌ Invalid environment variables:", parsed.error.flatten().fieldErrors);
@@ -49,7 +47,7 @@ if (!parsed.success) {
  * signup screens usable while a new deployment has no backend keys yet.
  */
 const missingEnv = new Proxy({} as Env, {
-  get(_target, prop) {
+  get() {
     throw new Error(
       "Environment variables are not configured. Copy .env.local.example to .env.local and fill in the required keys, or set them in your hosting provider.",
     );
@@ -57,6 +55,14 @@ const missingEnv = new Proxy({} as Env, {
 });
 
 export const env: Env = parsed.success ? parsed.data : missingEnv;
+
+/**
+ * The master switch for outgoing email. Off unless the server sets EMAIL_SENDING_ENABLED=true.
+ * Nothing in the database or the Settings page can override it.
+ */
+export function sendingEnabled(): boolean {
+  return process.env.EMAIL_SENDING_ENABLED === "true";
+}
 
 /** Read an optional env value without throwing when the server has no keys yet. */
 export function getEnvValue<K extends keyof Env>(key: K): Env[K] | undefined {

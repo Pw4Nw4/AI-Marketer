@@ -1,4 +1,5 @@
 import type { ToolDef } from "@/lib/agent/types";
+import type { Json } from "@/lib/supabase/types";
 
 export const updateIcpTool: ToolDef = {
   name: "update_icp",
@@ -38,11 +39,11 @@ export const updateIcpTool: ToolDef = {
       is_active: true,
       persona_name: (input.persona_name as string | undefined) ?? current.persona_name,
       firmographics:
-        (input.firmographics as Record<string, unknown> | undefined) ?? current.firmographics,
+        (input.firmographics as Json | undefined) ?? current.firmographics,
       psychographics:
-        (input.psychographics as Record<string, unknown> | undefined) ?? current.psychographics,
+        (input.psychographics as Json | undefined) ?? current.psychographics,
       disqualifiers:
-        (input.disqualifiers as Record<string, unknown> | undefined) ?? current.disqualifiers,
+        (input.disqualifiers as Json | undefined) ?? current.disqualifiers,
       search_keywords: (input.search_keywords as string[] | undefined) ?? current.search_keywords,
       target_titles: (input.target_titles as string[] | undefined) ?? current.target_titles,
       generated_by: "agent_revision",

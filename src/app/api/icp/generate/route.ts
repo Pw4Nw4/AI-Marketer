@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getAnthropic, cachedSystem, MODELS } from "@/lib/anthropic";
+import { getAnthropic, cachedSystem, MODELS, textOf } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
 import { ICP_ARCHITECT_SYSTEM } from "@/lib/prompts/system/icp-architect";
 import { safeJsonParse } from "@/lib/prompts/render";
+import type { Json } from "@/lib/supabase/types";
 
 const Body = z.object({ business_id: z.string().uuid() });
 
@@ -43,24 +44,27 @@ export async function POST(req: Request) {
     .filter(Boolean)
     .join("\n");
 
-  const response = await getAnthropic().messages.create({
-    model: MODELS.primary,
-    max_tokens: 2048,
-    temperature: 0.4,
-    system: [cachedSystem(ICP_ARCHITECT_SYSTEM)],
-    messages: [{ role: "user", content: userPrompt }],
-  });
+  let response;
+  try {
+    response = await getAnthropic().messages.create({
+      model: MODELS.primary,
+      max_tokens: 8000,
+      system: [cachedSystem(ICP_ARCHITECT_SYSTEM)],
+      messages: [{ role: "user", content: userPrompt }],
+    });
+  } catch (err) {
+    // Bad key, no credit, overloaded: show the reason instead of a blank 500.
+    const error = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error }, { status: 502 });
+  }
 
-  const text = response.content
-    .map((b) => (b.type === "text" ? b.text : ""))
-    .filter(Boolean)
-    .join("\n");
+  const text = textOf(response);
 
   const icp = safeJsonParse<{
     persona_name: string;
-    firmographics: Record<string, unknown>;
-    psychographics: Record<string, unknown>;
-    disqualifiers: Record<string, unknown>;
+    firmographics: Json;
+    psychographics: Json;
+    disqualifiers: Json;
     search_keywords: string[];
     target_titles: string[];
   }>(text);
@@ -107,3 +111,5 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ icp: inserted, usage: response.usage });
 }
+
+export const maxDuration = 300;

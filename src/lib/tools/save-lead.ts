@@ -1,4 +1,5 @@
 import type { ToolDef } from "@/lib/agent/types";
+import type { Json } from "@/lib/supabase/types";
 
 export const saveLeadTool: ToolDef = {
   name: "save_lead",
@@ -33,7 +34,7 @@ export const saveLeadTool: ToolDef = {
 
     const row = {
       business_id: businessId,
-      icp_profile_id: (icp?.id as string | undefined) ?? null,
+      icp_profile_id: icp?.id ?? null,
       company_name: String(input.company_name),
       company_domain: input.company_domain ? normalizeDomain(String(input.company_domain)) : null,
       contact_name: input.contact_name ? String(input.contact_name) : null,
@@ -42,12 +43,12 @@ export const saveLeadTool: ToolDef = {
       contact_linkedin: input.contact_linkedin ? String(input.contact_linkedin) : null,
       source: "agent",
       source_url: String(input.source_url),
-      evidence: input.evidence ?? {},
+      evidence: (input.evidence ?? {}) as Json,
       status: "new" as const,
       discovered_in_run: runId,
     };
 
-    // Upsert by email if present; otherwise by domain.
+    // Same person, or same company, is the same lead.
     if (row.contact_email) {
       const { data: existing } = await supabase
         .from("leads")
@@ -56,13 +57,24 @@ export const saveLeadTool: ToolDef = {
         .eq("contact_email", row.contact_email)
         .maybeSingle();
       if (existing) return { ok: true, result: { lead_id: existing.id, deduped: true } };
-    } else if (row.company_domain) {
+    }
+    if (row.company_domain) {
       const { data: existing } = await supabase
         .from("leads")
-        .select("id")
+        .select("id, contact_email")
         .eq("business_id", businessId)
         .eq("company_domain", row.company_domain)
         .maybeSingle();
+      if (existing && !existing.contact_email && row.contact_email) {
+        await supabase
+          .from("leads")
+          .update({
+            contact_email: row.contact_email,
+            contact_name: row.contact_name,
+            contact_title: row.contact_title,
+          })
+          .eq("id", existing.id);
+      }
       if (existing) return { ok: true, result: { lead_id: existing.id, deduped: true } };
     }
 

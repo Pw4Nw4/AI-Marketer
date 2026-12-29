@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader } from "@/components/ui/page-header";
 import { requireUser } from "@/lib/auth/require-user";
+import { sendingEnabled } from "@/lib/env";
 import { draftStatusTone, humanize } from "@/lib/ui/present";
 
 export const metadata = { title: "Drafts" };
@@ -41,7 +42,8 @@ export default async function DraftsPage() {
     (d) => !["pending_approval", "held", "approved", "sending"].includes(d.status),
   );
 
-  const enabled = !!business.autopilot_enabled;
+  const sending = sendingEnabled();
+  const enabled = sending && !!business.autopilot_enabled;
   const paused = enabled && !!business.sending_paused;
 
   const summary = [
@@ -54,7 +56,7 @@ export default async function DraftsPage() {
     },
     {
       href: "#queued",
-      label: "Queued & sending",
+      label: sending ? "Queued & sending" : "Approved",
       count: inProgress.length,
       icon: Send,
       tone: "bg-accent text-accent-foreground",
@@ -74,12 +76,14 @@ export default async function DraftsPage() {
         title="Drafts"
         description={
           <>
-            {enabled
+            {!sending
+              ? "Email sending is off. Approve a draft when it is ready, then copy it and send it yourself."
+              : enabled
               ? paused
                 ? "Autopilot is paused. Queued emails wait until you resume in Settings."
                 : "Autopilot is on. New drafts that pass the safety gate are sent by the worker. Held drafts need your review."
-              : "Manual approval mode. Approve a draft to queue it; the send worker runs every minute."}{" "}
-            Any reply cancels every unsent draft for that lead.
+              : "Manual approval mode. Approve a draft to queue it; the send worker runs every minute."}
+            {sending && " Any reply cancels every unsent draft for that lead."}
           </>
         }
         actions={
@@ -131,8 +135,8 @@ export default async function DraftsPage() {
           </div>
 
           <div className="space-y-9">
-            <Section id="review" title="Needs review" hint="Approve, edit, or reject these before they send." drafts={review} />
-            <Section id="queued" title="Queued & sending" hint="Approved drafts in line for the send worker." drafts={inProgress} />
+            <Section id="review" title="Needs review" hint="Approve, edit, or reject these." drafts={review} />
+            <Section id="queued" title={sending ? "Queued & sending" : "Approved"} hint={sending ? "Approved drafts in line for the send worker." : "Ready for you to send from your own mailbox."} drafts={inProgress} />
             <Section id="history" title="History" hint="Sent, cancelled, rejected, and failed drafts." drafts={history} />
           </div>
         </>

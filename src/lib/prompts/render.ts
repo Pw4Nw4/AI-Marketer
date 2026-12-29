@@ -1,33 +1,11 @@
-type BusinessLike = {
-  name: string;
-  website_url?: string | null;
-  industry?: string | null;
-  description?: string | null;
-  value_propositions?: string[] | null;
-  brand_voice?: Record<string, unknown> | null;
-  primary_offer?: string | null;
-  pricing_model?: string | null;
-  target_region?: string | null;
-  autopilot_enabled?: boolean | null;
-  sending_paused?: boolean | null;
-  autopilot_daily_email_limit?: number | null;
-  autopilot_min_fit_score?: number | null;
-};
-
-type IcpLike = {
-  persona_name?: string | null;
-  firmographics?: Record<string, unknown> | null;
-  psychographics?: Record<string, unknown> | null;
-  disqualifiers?: Record<string, unknown> | null;
-  search_keywords?: string[] | null;
-  target_titles?: string[] | null;
-};
+import { sendingEnabled } from "@/lib/env";
+import type { Tables } from "@/lib/supabase/types";
 
 /**
  * Render business + ICP context as one stable, cacheable string.
  * Used as a cached system block on every agent step.
  */
-export function renderBusinessContext(business: BusinessLike, icp?: IcpLike | null): string {
+export function renderBusinessContext(business: Tables<"businesses">, icp?: Tables<"icp_profiles"> | null): string {
   const lines: string[] = [];
   lines.push("# Business");
   lines.push(`- Name: ${business.name}`);
@@ -45,13 +23,15 @@ export function renderBusinessContext(business: BusinessLike, icp?: IcpLike | nu
     lines.push(`- Brand voice: ${JSON.stringify(business.brand_voice)}`);
   }
 
-  if (business.autopilot_enabled && !business.sending_paused) {
+  if (!sendingEnabled()) {
+    lines.push("- Outreach mode: Drafts only. Email sending is off; the operator reviews every draft and delivers it themselves.");
+  } else if (business.autopilot_enabled && !business.sending_paused) {
     lines.push(
       "- Outreach mode: Autopilot ON. Compliant drafts are auto-approved, queued, and sent automatically within the daily limit. Drafts that fail a safety check are held for human review.",
     );
   } else if (business.autopilot_enabled && business.sending_paused) {
     lines.push(
-      "- Outreach mode: Autopilot is ON but the operator paused sending. Drafts wait as pending approval; do not call queue_email.",
+      "- Outreach mode: Autopilot is ON but the operator paused sending. Drafts wait as pending approval.",
     );
   } else {
     lines.push(
@@ -59,7 +39,7 @@ export function renderBusinessContext(business: BusinessLike, icp?: IcpLike | nu
     );
   }
   lines.push(`- Minimum fit score for drafting: ${business.autopilot_min_fit_score ?? 70}`);
-  lines.push(
+  if (sendingEnabled()) lines.push(
     `- Daily email limit: ${business.autopilot_daily_email_limit ?? 20} emails per 24 hours`,
   );
 

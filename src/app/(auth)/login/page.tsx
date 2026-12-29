@@ -41,7 +41,9 @@ function LoginForm() {
       setError(errorMessage);
       return;
     }
-    router.push(params.get("next") ?? "/dashboard");
+    const next = params.get("next") ?? "";
+    // Only follow paths on this site, never another address.
+    router.push(/^\/(?![/\\])/.test(next) ? next : "/dashboard");
     router.refresh();
   }
 

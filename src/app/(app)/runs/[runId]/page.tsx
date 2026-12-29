@@ -3,6 +3,7 @@ import { Coins, Database, Flag, ListTree } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { requireUser } from "@/lib/auth/require-user";
+import { AutoRefresh } from "@/components/runs/auto-refresh";
 import { RunTimeline } from "@/components/runs/run-timeline";
 import { humanize, runStatusTone } from "@/lib/ui/present";
 
@@ -35,6 +36,7 @@ export default async function RunDetail({ params }: { params: Promise<{ runId: s
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
+      {(run.status === "scheduled" || run.status === "running") && <AutoRefresh />}
       <PageHeader
         backHref="/runs"
         backLabel="Agent runs"

@@ -73,20 +73,28 @@ export function addUsage(a: Usage, b: Anthropic.Messages.Usage | undefined | nul
   };
 }
 
-// Approximate per-million-token prices (USD). Keep updated; used only for display.
+/** Join a response's text blocks. */
+export function textOf(res: Anthropic.Messages.Message): string {
+  return res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+}
+
+// Per-million-token prices (USD). The daily agent budget is enforced from these,
+// so add a row when you switch models.
 const PRICES_USD_PER_M = {
-  "claude-opus-4-7": { in: 15, out: 75, cache_write: 18.75, cache_read: 1.5 },
+  "claude-opus-4-7": { in: 5, out: 25, cache_write: 6.25, cache_read: 0.5 },
   "claude-haiku-4-5": { in: 1, out: 5, cache_write: 1.25, cache_read: 0.1 },
 } as const;
 
-export function estimateCost(model: string, usage: Usage): number {
-  const p = PRICES_USD_PER_M[model as keyof typeof PRICES_USD_PER_M];
-  if (!p) return 0;
-  const cost =
+// Priced high on purpose: an unlisted model should hit the budget early, not never.
+const UNLISTED_MODEL_PRICE = { in: 10, out: 50, cache_write: 12.5, cache_read: 1 };
+
+export function estimateCost(model: string, usage: Anthropic.Messages.Usage | Usage): number {
+  const p = PRICES_USD_PER_M[model as keyof typeof PRICES_USD_PER_M] ?? UNLISTED_MODEL_PRICE;
+  return (
     (usage.input_tokens * p.in +
       usage.output_tokens * p.out +
-      usage.cache_creation_input_tokens * p.cache_write +
-      usage.cache_read_input_tokens * p.cache_read) /
-    1_000_000;
-  return Math.round(cost * 10000) / 10000;
+      (usage.cache_creation_input_tokens ?? 0) * p.cache_write +
+      (usage.cache_read_input_tokens ?? 0) * p.cache_read) /
+    1_000_000
+  );
 }

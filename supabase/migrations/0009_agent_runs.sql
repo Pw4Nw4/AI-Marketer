@@ -18,6 +18,7 @@ create table if not exists public.agent_runs (
   started_at timestamptz,
   ended_at timestamptz,
   error jsonb,
+  locked_until timestamptz, -- lease held by whichever tick is advancing this run
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
@@ -30,9 +31,14 @@ create trigger agent_runs_updated_at
   before update on public.agent_runs
   for each row execute function public.set_updated_at();
 
--- Add the FK from leads.discovered_in_run now that agent_runs exists
+-- Add the FKs from leads and email_drafts now that agent_runs exists
 alter table public.leads
   drop constraint if exists leads_discovered_in_run_fkey;
 alter table public.leads
   add constraint leads_discovered_in_run_fkey
   foreign key (discovered_in_run) references public.agent_runs(id) on delete set null;
+alter table public.email_drafts
+  drop constraint if exists email_drafts_generated_in_run_fkey;
+alter table public.email_drafts
+  add constraint email_drafts_generated_in_run_fkey
+  foreign key (generated_in_run) references public.agent_runs(id) on delete set null;

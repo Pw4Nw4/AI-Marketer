@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { markdownToHtml } from "@/lib/email/message";
+import type { TablesUpdate } from "@/lib/supabase/types";
 
 const PatchBody = z.object({
   subject: z.string().min(1).max(200).optional(),
@@ -39,7 +40,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     );
   }
 
-  const update: Record<string, unknown> = {};
+  const update: TablesUpdate<"email_drafts"> = {};
   if (parsed.data.subject !== undefined) update.subject = parsed.data.subject.trim();
   if (parsed.data.body_markdown !== undefined) {
     update.body_markdown = parsed.data.body_markdown.trim();

@@ -15,6 +15,7 @@ export default function SignupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
@@ -28,9 +29,10 @@ export default function SignupPage() {
     setLoading(true);
     setError(null);
     let errorMessage: string | null = null;
+    let signedIn = false;
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.signUp({
+      const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
@@ -38,12 +40,18 @@ export default function SignupPage() {
         },
       });
       errorMessage = error?.message ?? null;
+      signedIn = !!data.session;
     } catch (err) {
       errorMessage = err instanceof Error ? err.message : "Sign up failed";
     }
     setLoading(false);
     if (errorMessage) {
       setError(errorMessage);
+      return;
+    }
+    if (!signedIn) {
+      // Supabase projects require email confirmation by default.
+      setNotice("Check your email for a confirmation link, then sign in.");
       return;
     }
     router.push("/onboarding");
@@ -87,13 +95,13 @@ export default function SignupPage() {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="password">Password</Label>
-                <span className="text-xs text-muted-foreground">At least 8 characters</span>
+                <span className="text-xs text-muted-foreground">At least 10 characters</span>
               </div>
               <Input
                 id="password"
                 type="password"
                 required
-                minLength={8}
+                minLength={10}
                 autoComplete="new-password"
                 placeholder="Choose a password"
                 value={password}
@@ -106,6 +114,7 @@ export default function SignupPage() {
                 {error}
               </p>
             )}
+            {notice && <p role="status" className="text-sm leading-6 text-foreground">{notice}</p>}
             <Button type="submit" disabled={loading} size="lg" className="w-full">
               {loading ? (
                 <>

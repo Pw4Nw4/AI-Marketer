@@ -1,6 +1,6 @@
 import nodemailer from "nodemailer";
-import { getEnvValue } from "@/lib/env";
-import { resend } from "@/lib/resend/client";
+import { getEnvValue, sendingEnabled } from "@/lib/env";
+import { postPublicJson, resolvePublicHost } from "@/lib/scrape/public-fetch";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export type EmailProvider = "resend" | "usesend" | "smtp";
@@ -83,31 +83,36 @@ export function normalizeUseSendBaseUrl(raw: string | null | undefined): string 
   }
 }
 
-type UseSendConfig = {
-  apiKey: string;
-  baseUrl: string | null;
-  webhookSecret: string | null;
-};
+/*
+ * A business either uses its own mail settings or the server's, never a mix. Mixing them would
+ * send the server's password to whatever address someone typed into Settings.
+ * `own` marks addresses that came from a user, which must be on the public internet.
+ */
+type UseSendConfig = { own: boolean; apiKey: string; baseUrl: string | null };
 
-function resolveUseSendConfig(
+export function resolveUseSendConfig(
   business: ProviderBusiness,
   credentials: SendingCredentials,
 ): UseSendConfig {
-  const apiKey =
-    nonEmpty(credentials.usesend_api_key) ?? nonEmpty(getEnvValue("USESEND_API_KEY")) ?? "";
-  const rawBase =
-    nonEmpty(business.usesend_base_url) ??
-    nonEmpty(getEnvValue("USESEND_BASE_URL")) ??
-    USESEND_DEFAULT_BASE_URL;
-  const baseUrl = normalizeUseSendBaseUrl(rawBase);
-  const webhookSecret =
-    nonEmpty(credentials.usesend_webhook_secret) ??
-    nonEmpty(getEnvValue("USESEND_WEBHOOK_SECRET")) ??
-    null;
-  return { apiKey, baseUrl, webhookSecret };
+  const ownKey = nonEmpty(credentials.usesend_api_key);
+  const ownUrl = nonEmpty(business.usesend_base_url);
+  if (ownKey || ownUrl) {
+    const baseUrl = normalizeUseSendBaseUrl(ownUrl ?? USESEND_DEFAULT_BASE_URL);
+    return {
+      own: true,
+      apiKey: ownKey ?? "",
+      baseUrl: baseUrl?.startsWith("https:") ? baseUrl : null,
+    };
+  }
+  return {
+    own: false,
+    apiKey: nonEmpty(getEnvValue("USESEND_API_KEY")) ?? "",
+    baseUrl: normalizeUseSendBaseUrl(getEnvValue("USESEND_BASE_URL") ?? USESEND_DEFAULT_BASE_URL),
+  };
 }
 
 type SmtpConfig = {
+  own: boolean;
   host: string;
   port: number | null;
   security: SmtpSecurity | null;
@@ -122,25 +127,41 @@ function parsePort(value: unknown): number | null {
   return n;
 }
 
-function resolveSmtpConfig(
+export function resolveSmtpConfig(
   business: ProviderBusiness,
   credentials: SendingCredentials,
 ): SmtpConfig {
-  const host = nonEmpty(business.smtp_host) ?? nonEmpty(getEnvValue("SMTP_HOST")) ?? "";
-  const businessHasPort = business.smtp_port !== null && business.smtp_port !== undefined;
-  const port = businessHasPort
-    ? parsePort(business.smtp_port)
-    : (parsePort(getEnvValue("SMTP_PORT")) ?? 587);
-  const rawSecurity =
-    nonEmpty(business.smtp_security) ?? nonEmpty(getEnvValue("SMTP_SECURITY")) ?? "starttls";
-  const security = (SMTP_SECURITY_MODES as string[]).includes(rawSecurity)
-    ? (rawSecurity as SmtpSecurity)
-    : null;
-  const username =
-    nonEmpty(business.smtp_username) ?? nonEmpty(getEnvValue("SMTP_USERNAME")) ?? "";
-  const password =
-    nonBlank(credentials.smtp_password) ?? nonBlank(getEnvValue("SMTP_PASSWORD")) ?? "";
-  return { host, port, security, username, password };
+  const own = !!(
+    nonEmpty(business.smtp_host) ||
+    nonEmpty(business.smtp_username) ||
+    nonBlank(credentials.smtp_password)
+  );
+  const from = own
+    ? {
+        host: business.smtp_host,
+        port: business.smtp_port,
+        security: business.smtp_security,
+        username: business.smtp_username,
+        password: credentials.smtp_password,
+      }
+    : {
+        host: getEnvValue("SMTP_HOST"),
+        port: getEnvValue("SMTP_PORT"),
+        security: getEnvValue("SMTP_SECURITY"),
+        username: getEnvValue("SMTP_USERNAME"),
+        password: getEnvValue("SMTP_PASSWORD"),
+      };
+  const security = nonEmpty(from.security) ?? "starttls";
+  return {
+    own,
+    host: nonEmpty(from.host) ?? "",
+    port: from.port === null || from.port === undefined ? 587 : parsePort(from.port),
+    security: (SMTP_SECURITY_MODES as string[]).includes(security)
+      ? (security as SmtpSecurity)
+      : null,
+    username: nonEmpty(from.username) ?? "",
+    password: nonBlank(from.password) ?? "",
+  };
 }
 
 export function providerStatus(
@@ -215,30 +236,10 @@ function withMessageIdHeader(message: OutboundMessage): Record<string, string> {
 }
 
 async function sendViaResend(message: OutboundMessage): Promise<SendResult> {
-  const { data, error } = await resend().emails.send({
-    from: `${message.fromName} <${message.fromEmail}>`,
-    to: message.to,
-    subject: message.subject,
-    html: message.html,
-    text: message.text,
-    headers: withMessageIdHeader(message),
-  });
-  if (error) throw new Error(`resend_error: ${error.message || "send_failed"}`);
-  return { providerMessageId: data?.id ?? null };
-}
-
-async function sendViaUseSend(
-  business: ProviderBusiness,
-  credentials: SendingCredentials,
-  message: OutboundMessage,
-): Promise<SendResult> {
-  const cfg = resolveUseSendConfig(business, credentials);
-  if (!cfg.apiKey || !cfg.baseUrl) throw new Error("usesend_not_configured");
-
-  const response = await fetch(`${cfg.baseUrl}/api/v1/emails`, {
+  const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${cfg.apiKey}`,
+      Authorization: `Bearer ${getEnvValue("RESEND_API_KEY")}`,
       "Content-Type": "application/json",
       ...(message.idempotencyKey ? { "Idempotency-Key": message.idempotencyKey } : {}),
     },
@@ -252,25 +253,57 @@ async function sendViaUseSend(
     }),
     signal: AbortSignal.timeout(20_000),
   });
+  const json = (await response.json().catch(() => null)) as { id?: string; message?: string } | null;
+  if (!response.ok) throw new Error(`resend_error: ${json?.message ?? response.status}`);
+  return { providerMessageId: json?.id ?? null };
+}
 
-  const raw = await response.text();
-  let json: unknown = null;
+async function sendViaUseSend(
+  business: ProviderBusiness,
+  credentials: SendingCredentials,
+  message: OutboundMessage,
+): Promise<SendResult> {
+  const cfg = resolveUseSendConfig(business, credentials);
+  if (!cfg.apiKey || !cfg.baseUrl) throw new Error("usesend_not_configured");
+
+  const url = `${cfg.baseUrl}/api/v1/emails`;
+  const headers = {
+    Authorization: `Bearer ${cfg.apiKey}`,
+    ...(message.idempotencyKey ? { "Idempotency-Key": message.idempotencyKey } : {}),
+  };
+  const payload = {
+    from: `${message.fromName} <${message.fromEmail}>`,
+    to: message.to,
+    subject: message.subject,
+    html: message.html,
+    text: message.text,
+    headers: withMessageIdHeader(message),
+  };
+
+  let status: number;
+  let raw: string;
+  if (cfg.own) {
+    ({ status, body: raw } = await postPublicJson(url, headers, payload));
+  } else {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000),
+    });
+    status = response.status;
+    raw = await response.text();
+  }
+  // Only the status: the reply comes from an address a user chose, so don't show its contents.
+  if (status < 200 || status >= 300) throw new Error(`usesend_error_${status}`);
+
   try {
-    json = raw ? JSON.parse(raw) : null;
+    const emailId = (JSON.parse(raw) as { emailId?: unknown } | null)?.emailId;
+    return { providerMessageId: typeof emailId === "string" ? emailId : null };
   } catch {
-    // Keep the raw text for the error message below.
+    return { providerMessageId: null };
   }
-
-  if (!response.ok) {
-    const obj = (json && typeof json === "object" ? json : {}) as Record<string, unknown>;
-    const rawDetail = raw ? raw.slice(0, 200) : "";
-    const detail = obj.message ?? obj.error ?? rawDetail ?? response.statusText;
-    throw new Error(`usesend_error_${response.status}: ${String(detail ?? "send_failed")}`);
-  }
-
-  const emailId =
-    json && typeof json === "object" ? (json as Record<string, unknown>).emailId : null;
-  return { providerMessageId: typeof emailId === "string" ? emailId : null };
 }
 
 async function sendViaSmtp(
@@ -286,7 +319,8 @@ async function sendViaSmtp(
   if (!cfg.username && cfg.password) throw new Error("smtp_username_missing");
 
   const transport = nodemailer.createTransport({
-    host: cfg.host,
+    host: cfg.own ? await resolvePublicHost(cfg.host) : cfg.host,
+    tls: { servername: cfg.host },
     port: cfg.port,
     secure: cfg.security === "tls",
     requireTLS: cfg.security === "starttls",
@@ -318,6 +352,7 @@ export async function sendEmailWithProvider(args: {
   credentials?: SendingCredentials | null;
   message: OutboundMessage;
 }): Promise<SendResult & { provider: EmailProvider }> {
+  if (!sendingEnabled()) throw new Error("sending_disabled");
   const { business, message } = args;
   const credentials = args.credentials ?? {};
   const status = providerStatus(business, credentials);

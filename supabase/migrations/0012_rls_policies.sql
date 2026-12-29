@@ -97,3 +97,15 @@ create policy "unsubscribes_owner_select" on public.unsubscribes
   for select
   using (business_id in (select id from public.businesses where owner_id = auth.uid()));
 -- inserts via service role (from /unsubscribe page) or anon via SECURITY DEFINER fn (future)
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Grants. RLS decides which rows a role sees; grants decide whether it can reach
+-- the table at all. New Supabase projects no longer grant this automatically.
+-- Signed-out visitors (anon) get nothing.
+-- ────────────────────────────────────────────────────────────────────────────
+grant select, insert, update, delete on
+  public.businesses, public.icp_profiles, public.marketing_plans, public.leads,
+  public.email_sequences, public.email_drafts, public.agent_runs
+  to authenticated;
+grant select on public.email_sends, public.agent_run_steps, public.unsubscribes to authenticated;
+grant select, insert, update, delete on all tables in schema public to service_role;
