@@ -16,11 +16,11 @@ const sans = Instrument_Sans({
 
 export const metadata: Metadata = {
   title: {
-    default: "F09 Reach — AI marketer on autopilot",
+    default: "F09 Reach — AI outbound research and drafting",
     template: "%s · F09 Reach",
   },
   description:
-    "F09 Reach finds matching companies, writes personal marketing emails, and can send them automatically on Autopilot.",
+    "F09 Reach finds matching companies, and writes personal emails for you to review and send.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { env, getEnvValue } from "@/lib/env";
+import type { Json, TablesUpdate } from "@/lib/supabase/types";
 import { ingestInboundReply } from "@/lib/email/replies";
 
 type ResendEvent = {
@@ -18,19 +19,17 @@ type ResendEvent = {
  * Updates email_sends rows for delivery / open / click / bounce / complaint
  * events and adds bounced or complaining recipients to the suppression list.
  *
- * Resend signs requests using Svix-style headers. HMAC is verified when
- * RESEND_WEBHOOK_SECRET is set.
+ * Resend signs requests using Svix-style headers. Without RESEND_WEBHOOK_SECRET every
+ * request is refused, since it could not be verified.
  */
 export async function POST(req: Request) {
   const raw = await req.text();
 
-  if (env.RESEND_WEBHOOK_SECRET) {
-    const id = req.headers.get("svix-id") ?? "";
-    const ts = req.headers.get("svix-timestamp") ?? "";
-    const sig = req.headers.get("svix-signature") ?? "";
-    if (!verifySvix(id, ts, raw, sig, env.RESEND_WEBHOOK_SECRET)) {
-      return NextResponse.json({ error: "bad_signature" }, { status: 401 });
-    }
+  const id = req.headers.get("svix-id") ?? "";
+  const ts = req.headers.get("svix-timestamp") ?? "";
+  const sig = req.headers.get("svix-signature") ?? "";
+  if (!env.RESEND_WEBHOOK_SECRET || !verifySvix(id, ts, raw, sig, env.RESEND_WEBHOOK_SECRET)) {
+    return NextResponse.json({ error: "bad_signature" }, { status: 401 });
   }
 
   let event: ResendEvent;
@@ -80,7 +79,7 @@ export async function POST(req: Request) {
   if (!messageId) return NextResponse.json({ ok: true, skipped: "no_message_id" });
 
   const now = new Date().toISOString();
-  const update: Record<string, unknown> = {};
+  const update: TablesUpdate<"email_sends"> = {};
   let suppressReason: "bounce" | "complaint" | null = null;
 
   switch (event.type) {
@@ -108,7 +107,7 @@ export async function POST(req: Request) {
       break;
     case "email.failed":
       update.status = "failed";
-      update.error = { reason: "resend_delivery_failed", event: event.data };
+      update.error = { reason: "resend_delivery_failed", event: event.data as Json };
       break;
     default:
       return NextResponse.json({ ok: true, ignored: event.type });

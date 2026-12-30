@@ -634,18 +634,19 @@ export async function ingestInboundReply(
   const provider = (input.provider || "webhook").slice(0, 40);
   const toEmail = toEmails[0] ?? null;
 
+  // The generated types can't say so, but the function accepts null for the "as string" ones.
   const { data, error } = await supabase.rpc("record_lead_reply", {
     p_business_id: target.businessId,
     p_lead_id: String(lead.id),
     p_provider: provider,
-    p_message_id: messageId,
+    p_message_id: messageId as string,
     p_dedupe_key: dedupeKey,
-    p_in_reply_to: inReplyTo,
+    p_in_reply_to: inReplyTo as string,
     p_from_email: fromEmail,
-    p_to_email: toEmail,
-    p_subject: subject || null,
-    p_body_text: bodyText || null,
-    p_snippet: snippet,
+    p_to_email: toEmail as string,
+    p_subject: (subject || null) as string,
+    p_body_text: (bodyText || null) as string,
+    p_snippet: snippet as string,
     p_category: classification.category,
     p_category_source: classification.source,
     p_needs_review: classification.needsReview,

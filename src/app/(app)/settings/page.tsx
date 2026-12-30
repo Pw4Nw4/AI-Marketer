@@ -7,6 +7,7 @@ import { BusinessSettingsForm } from "@/components/settings/business-settings-fo
 import { AutopilotSettingsForm } from "@/components/settings/autopilot-settings-form";
 import { getAutopilotReadiness } from "@/lib/autopilot";
 import { loadSendingCredentials } from "@/lib/email/providers";
+import { sendingEnabled } from "@/lib/env";
 
 export const metadata = { title: "Settings" };
 
@@ -26,14 +27,19 @@ export default async function SettingsPage() {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const business = businessRow as any;
-  const credentials = await loadSendingCredentials(String(business.id));
-  const readiness = await getAutopilotReadiness(supabase, business, credentials);
+  const sending = sendingEnabled();
+  const credentials = sending ? await loadSendingCredentials(String(business.id)) : {};
+  const readiness = sending ? await getAutopilotReadiness(supabase, business, credentials) : null;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 lg:space-y-8">
       <PageHeader
         title="Settings"
-        description="Choose how F09 Reach sends email, catches replies, and represents your business."
+        description={
+          sending
+            ? "Choose how F09 Reach sends email, catches replies, and represents your business."
+            : "Tell F09 Reach about your business."
+        }
       />
 
       <Card>
@@ -44,11 +50,14 @@ export default async function SettingsPage() {
           <div>
             <h2 className="font-display text-[20px] font-semibold tracking-[-0.025em] text-ink">Autopilot &amp; sending</h2>
             <p className="mt-0.5 text-sm leading-6 text-muted-foreground">
-              Set the pace, pick a provider, and decide how replies reach F09 Reach.
+              {sending
+                ? "Set the pace, pick a provider, and decide how replies reach F09 Reach."
+                : "Email sending is off."}
             </p>
           </div>
         </div>
         <CardContent>
+          {readiness ? (
           <AutopilotSettingsForm
             business={{
               ...business,
@@ -59,6 +68,13 @@ export default async function SettingsPage() {
             }}
             readiness={readiness}
           />
+          ) : (
+            <p className="text-sm leading-6 text-muted-foreground">
+              F09 Reach writes drafts and never emails anyone. Review a draft, copy it, and send it
+              from your own mailbox. Autopilot, sending providers, and reply detection stay
+              unavailable until email sending is turned on for this server.
+            </p>
+          )}
         </CardContent>
       </Card>
 

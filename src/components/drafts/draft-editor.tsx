@@ -5,6 +5,7 @@ import { useState } from "react";
 import {
   AlertCircle,
   Check,
+  Copy,
   Loader2,
   Mail,
   Save,
@@ -24,6 +25,7 @@ export function DraftEditor({
   status,
   holdReason,
   recipient,
+  sending,
 }: {
   draftId: string;
   initialSubject: string;
@@ -31,11 +33,14 @@ export function DraftEditor({
   status: string;
   holdReason: string | null;
   recipient: string | null;
+  /** Whether this server may send email at all. */
+  sending: boolean;
 }) {
   const router = useRouter();
   const [subject, setSubject] = useState(initialSubject);
   const [body, setBody] = useState(initialBody);
   const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editable = status === "pending_approval" || status === "held";
 
@@ -98,7 +103,9 @@ export function DraftEditor({
 
   const statusLabel = status === "pending_approval" ? "pending approval" : status.replace(/_/g, " ");
   const lockedMessage =
-    status === "approved"
+    status === "approved" && !sending
+      ? "Approved. Email sending is off, so copy it and send it from your own mailbox."
+      : status === "approved"
       ? "Approved and queued. The send worker runs every minute; you can pause sending in Settings."
       : status === "sending"
         ? "The send worker is sending this email now."
@@ -116,14 +123,18 @@ export function DraftEditor({
 
   return (
     <div className="space-y-5">
-      {recipient && (
-        <div className="flex items-center gap-2.5 rounded-2xl border border-border/80 bg-secondary/50 px-4 py-3 text-sm">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white text-foreground/65 shadow-sm">
-            <Mail className="h-4 w-4" />
-          </span>
-          <span className="text-muted-foreground">To</span>
-          <span className="truncate font-semibold text-foreground">{recipient}</span>
-        </div>
+      <div className="flex items-center gap-2.5 rounded-2xl border border-border/80 bg-secondary/50 px-4 py-3 text-sm">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white text-foreground/65 shadow-sm">
+          <Mail className="h-4 w-4" />
+        </span>
+        <span className="text-muted-foreground">To</span>
+        <span className="truncate font-semibold text-foreground">{recipient ?? "No email address found"}</span>
+      </div>
+
+      {!sending && (
+        <p className="text-sm leading-6 text-muted-foreground">
+          Email sending is off. Approving marks this draft as ready; you deliver it yourself.
+        </p>
       )}
 
       {status === "held" && holdReason && (
@@ -133,7 +144,7 @@ export function DraftEditor({
             <div className="font-semibold">Held for review</div>
             <div className="mt-1 break-words leading-6">{holdReason}</div>
             <div className="mt-1.5 text-xs leading-5 opacity-80">
-              Edit the draft or fix the missing setting, then approve it to queue it for sending.
+              Edit the draft or fix the missing setting, then approve it.
             </div>
           </div>
         </div>
@@ -161,6 +172,23 @@ export function DraftEditor({
         />
       </div>
 
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(`${subject}\n\n${body}`);
+            setCopied(true);
+          } catch {
+            setError("Your browser blocked copying. Select the text and copy it instead.");
+          }
+        }}
+      >
+        <Copy className="mr-2 h-4 w-4" />
+        {copied ? "Copied" : "Copy subject and body"}
+      </Button>
+
       {error && (
         <p role="alert" className="flex items-start gap-2 rounded-xl bg-destructive/[0.07] px-3.5 py-3 text-sm leading-5 text-destructive">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -171,8 +199,8 @@ export function DraftEditor({
       {editable ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-dashed border-border pt-5">
           <Button onClick={approve} disabled={loading}>
-            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
-            {loading ? "Working…" : "Approve & queue"}
+            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : sending ? <Send className="mr-2 h-4 w-4" /> : <Check className="mr-2 h-4 w-4" />}
+            {loading ? "Working…" : sending ? "Approve & queue" : "Approve"}
           </Button>
           <Button variant="outline" onClick={save} disabled={loading}>
             <Save className="mr-2 h-4 w-4" />

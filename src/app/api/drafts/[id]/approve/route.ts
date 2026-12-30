@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { effectiveSender, normalizeDomainSettings } from "@/lib/autopilot";
 import { runPreSendGate } from "@/lib/email/pre-send";
+import { sendingEnabled } from "@/lib/env";
 import { loadSendingCredentials, providerStatus } from "@/lib/email/providers";
 
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -59,12 +60,15 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
 
   const to = String(lead.contact_email ?? "").trim().toLowerCase();
   if (to) {
-    const { data: suppressed } = await supabase
+    const { data: suppressed, error: suppressionError } = await supabase
       .from("unsubscribes")
       .select("id, reason")
       .eq("business_id", draft.business_id)
       .eq("email", to)
       .maybeSingle();
+    if (suppressionError) {
+      return NextResponse.json({ error: suppressionError.message }, { status: 500 });
+    }
     if (suppressed) {
       return NextResponse.json(
         {
@@ -76,6 +80,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     }
   }
 
+  const sending = sendingEnabled();
   const sender = effectiveSender(business);
   const gate = runPreSendGate({
     subject: String(draft.subject ?? ""),
@@ -91,7 +96,8 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   const reasons = [...gate.reasons];
   const sendingStatus = providerStatus(business, await loadSendingCredentials(draft.business_id));
   if (!sendingStatus.ok) reasons.push(sendingStatus.reason ?? "email_sending_not_configured");
-  if (reasons.length > 0) {
+  // With sending off, approving only marks the draft ready to deliver by hand.
+  if (sending && reasons.length > 0) {
     return NextResponse.json(
       {
         error: "pre_send_check_failed",
@@ -103,8 +109,11 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   }
 
   const now = new Date().toISOString();
-  const scheduledAt =
-    draft.scheduled_at && new Date(String(draft.scheduled_at)).getTime() > Date.now()
+  // No scheduled_at while sending is off, so turning it on later doesn't email everything
+  // approved in the meantime: the send worker only takes drafts that have one.
+  const scheduledAt = !sending
+    ? null
+    : draft.scheduled_at && new Date(String(draft.scheduled_at)).getTime() > Date.now()
       ? String(draft.scheduled_at)
       : now;
 

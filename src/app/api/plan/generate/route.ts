@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getAnthropic, cachedSystem, MODELS } from "@/lib/anthropic";
+import { getAnthropic, cachedSystem, MODELS, textOf } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
 import { PLAN_STRATEGIST_SYSTEM } from "@/lib/prompts/system/plan-strategist";
 import { renderBusinessContext, safeJsonParse } from "@/lib/prompts/render";
+import type { Json } from "@/lib/supabase/types";
 
 const Body = z.object({ business_id: z.string().uuid() });
 
@@ -35,31 +36,34 @@ export async function POST(req: Request) {
 
   const ctx = renderBusinessContext(business, icp);
 
-  const response = await getAnthropic().messages.create({
-    model: MODELS.primary,
-    max_tokens: 4096,
-    temperature: 0.4,
-    system: [cachedSystem(PLAN_STRATEGIST_SYSTEM), cachedSystem(ctx)],
-    messages: [
-      {
-        role: "user",
-        content:
-          "Produce the 12-week marketing plan JSON now. Bias toward outbound that compounds and founder-led content.",
-      },
-    ],
-  });
+  let response;
+  try {
+    response = await getAnthropic().messages.create({
+      model: MODELS.primary,
+      max_tokens: 16000,
+      system: [cachedSystem(PLAN_STRATEGIST_SYSTEM), cachedSystem(ctx)],
+      messages: [
+        {
+          role: "user",
+          content:
+            "Produce the 12-week marketing plan JSON now. Bias toward outbound that compounds and founder-led content.",
+        },
+      ],
+    });
+  } catch (err) {
+    // Bad key, no credit, overloaded: show the reason instead of a blank 500.
+    const error = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error }, { status: 502 });
+  }
 
-  const text = response.content
-    .map((b) => (b.type === "text" ? b.text : ""))
-    .filter(Boolean)
-    .join("\n");
+  const text = textOf(response);
 
   const plan = safeJsonParse<{
     title: string;
-    objectives: unknown[];
-    channels: unknown[];
+    objectives: Json;
+    channels: Json;
     content_pillars: string[];
-    weekly_calendar: unknown[];
+    weekly_calendar: Json;
     budget_estimate_monthly_usd: number;
     markdown: string;
   }>(text);
@@ -98,3 +102,5 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ plan: inserted, usage: response.usage });
 }
+
+export const maxDuration = 300;

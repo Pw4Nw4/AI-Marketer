@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { requireUser } from "@/lib/auth/require-user";
 import { DraftEditor } from "@/components/drafts/draft-editor";
+import { sendingEnabled } from "@/lib/env";
 import { draftStatusTone, humanize } from "@/lib/ui/present";
 
 export const metadata = { title: "Draft" };
@@ -77,6 +78,7 @@ export default async function DraftDetail({ params }: { params: Promise<{ draftI
             status={status}
             holdReason={(draft.hold_reason as string | null) ?? null}
             recipient={lead?.contact_email ?? null}
+            sending={sendingEnabled()}
           />
         </CardContent>
       </Card>

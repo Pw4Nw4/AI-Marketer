@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { ContactEmailForm } from "@/components/leads/contact-email-form";
 import { PageHeader } from "@/components/ui/page-header";
 import { requireUser } from "@/lib/auth/require-user";
 import {
@@ -193,22 +194,14 @@ export default async function LeadDetail({ params }: { params: Promise<{ leadId:
                     {lead.contact_title && <p className="text-xs text-muted-foreground">{lead.contact_title as string}</p>}
                   </div>
                 </div>
-                {lead.contact_email && (
-                  <div className="flex items-start gap-3">
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary text-foreground/65">
-                      <Mail className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-muted-foreground">Email</p>
-                      <a
-                        href={`mailto:${lead.contact_email as string}`}
-                        className="mt-0.5 block break-all font-medium text-primary underline-offset-4 hover:underline"
-                      >
-                        {lead.contact_email as string}
-                      </a>
-                    </div>
+                <div className="flex items-start gap-3">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary text-foreground/65">
+                    <Mail className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <ContactEmailForm leadId={lead.id} email={lead.contact_email} />
                   </div>
-                )}
+                </div>
                 {lead.source_url && (
                   <div className="flex items-start gap-3">
                     <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary text-foreground/65">

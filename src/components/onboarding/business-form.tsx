@@ -123,7 +123,7 @@ export function BusinessForm() {
           aria-describedby="mailing_address_hint"
         />
         <p id="mailing_address_hint" className="text-xs leading-5 text-muted-foreground">
-          Required by anti-spam law in every marketing email. You can also add it later in Settings.
+          Optional for now. Anti-spam law requires it in every marketing email.
         </p>
       </div>
 

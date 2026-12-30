@@ -104,7 +104,7 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
           <span className="text-[13px] font-semibold">Safe by default</span>
         </div>
         <p className="mt-1.5 text-xs leading-relaxed text-white/65">
-          Every send passes a safety gate. Any reply stops the remaining drafts for that lead.
+          By default, every draft waits for your approval.
         </p>
       </div>
     </div>

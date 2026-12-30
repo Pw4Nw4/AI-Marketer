@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { requireUser } from "@/lib/auth/require-user";
 import { StartAgentButton } from "@/components/runs/start-agent-button";
 import { getAutopilotReadiness } from "@/lib/autopilot";
+import { sendingEnabled } from "@/lib/env";
 import { humanize, runStatusTone } from "@/lib/ui/present";
 
 export const metadata = { title: "Dashboard" };
@@ -81,7 +82,8 @@ export default async function Dashboard() {
     getAutopilotReadiness(supabase, business),
   ]);
 
-  const enabled = !!business.autopilot_enabled;
+  const sending = sendingEnabled();
+  const enabled = sending && !!business.autopilot_enabled;
   const paused = enabled && !!business.sending_paused;
   const active = enabled && !paused;
   const dailyLimit = Number(business.autopilot_daily_email_limit ?? 20);
@@ -124,9 +126,11 @@ export default async function Dashboard() {
                   <ShieldCheck className="h-[21px] w-[21px]" aria-hidden="true" />
                 </span>
                 <div>
-                  <h2 className="font-display text-[22px] font-semibold tracking-[-0.03em] text-ink">Autopilot</h2>
+                  <h2 className="font-display text-[22px] font-semibold tracking-[-0.03em] text-ink">{sending ? "Autopilot" : "Outreach"}</h2>
                   <p className="mt-1 max-w-xl text-sm leading-6 text-muted-foreground">
-                    {active
+                    {!sending
+                      ? "Email sending is off. F09 Reach finds leads and writes drafts; you review them and send them yourself."
+                      : active
                       ? "F09 Reach starts one prospecting run per day, writes personal emails, and sends drafts that pass the safety gate."
                       : paused
                         ? "Autopilot is paused. No new prospecting runs start and queued emails wait."
@@ -141,7 +145,7 @@ export default async function Dashboard() {
                     active ? "bg-success" : paused ? "bg-warning" : "bg-muted-foreground/60"
                   }`}
                 />
-                {active ? "Autopilot on" : paused ? "Paused" : "Manual approval"}
+                {!sending ? "Drafts only" : active ? "Autopilot on" : paused ? "Paused" : "Manual approval"}
               </Badge>
             </div>
 
@@ -165,7 +169,7 @@ export default async function Dashboard() {
               </div>
             )}
 
-            {!readiness.ready && (
+            {sending && !readiness.ready && (
               <div className="mt-6 rounded-2xl border border-warning/20 bg-warning/[0.06] px-4 py-3.5 text-sm leading-6 text-warning">
                 <span className="font-semibold">Setup still needed:</span> {readiness.missing.join("; ")}.
               </div>
@@ -175,13 +179,13 @@ export default async function Dashboard() {
               <Button asChild size="sm">
                 <Link href="/settings">
                   <Settings2 className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-                  Sending settings
+                  {sending ? "Sending settings" : "Settings"}
                 </Link>
               </Button>
               <Button asChild variant="outline" size="sm">
                 <Link href="/drafts">
                   <Mail className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-                  Open draft queue
+                  Open drafts
                 </Link>
               </Button>
             </div>

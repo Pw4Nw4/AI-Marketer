@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { Json, TablesUpdate } from "@/lib/supabase/types";
 import { getEnvValue } from "@/lib/env";
 
 type UseSendEvent = {
@@ -80,7 +81,7 @@ export async function POST(req: Request) {
   if (!sendRow) return NextResponse.json({ ok: true, unmatched: true });
 
   const now = new Date().toISOString();
-  const update: Record<string, unknown> = {};
+  const update: TablesUpdate<"email_sends"> = {};
   let suppressReason: "bounce" | "complaint" | null = null;
 
   switch (type) {
@@ -115,12 +116,12 @@ export async function POST(req: Request) {
       update.status = "failed";
       update.error = {
         reason: `usesend_${type.replace(".", "_")}`,
-        event: event.data ?? null,
+        event: (event.data ?? null) as Json,
       };
       break;
     case "email.suppressed": {
       update.status = "failed";
-      update.error = { reason: "usesend_suppressed", event: event.data ?? null };
+      update.error = { reason: "usesend_suppressed", event: (event.data ?? null) as Json };
       const suppressionType = (event.data?.suppression?.type ?? "").toLowerCase();
       if (suppressionType === "bounce") suppressReason = "bounce";
       if (suppressionType === "complaint") suppressReason = "complaint";

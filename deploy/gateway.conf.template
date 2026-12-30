@@ -1,0 +1,45 @@
+# One address for everything: Supabase sign-in (/auth/v1), Supabase data (/rest/v1) and the web app.
+map_hash_bucket_size 1024;
+map $http_apikey $key_valid {
+  default 0;
+  "${SUPABASE_ANON_KEY}" 1;
+  "${SUPABASE_SERVICE_ROLE_KEY}" 1;
+}
+server {
+  listen 8080;
+  server_name _;
+  client_max_body_size 3m;
+  large_client_header_buffers 4 32k;
+  proxy_buffer_size 32k;
+  proxy_buffers 8 32k;
+  proxy_busy_buffers_size 64k;
+  proxy_read_timeout 300s;
+  proxy_http_version 1.1;
+  proxy_set_header Host $http_host;
+  proxy_set_header X-Forwarded-Host $http_host;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  resolver 127.0.0.11 valid=10s ipv6=off;
+  set $auth auth:9999;
+  set $rest rest:3000;
+  set $web web:3000;
+
+  location = /gateway-health { access_log off; return 200 'ok'; }
+  location /auth/v1/ {
+    if ($key_valid = 0) { return 401; }
+    rewrite ^/auth/v1/(.*)$ /$1 break;
+    proxy_pass http://$auth;
+  }
+  location /rest/v1/ {
+    if ($key_valid = 0) { return 401; }
+    rewrite ^/rest/v1/(.*)$ /$1 break;
+    proxy_pass http://$rest;
+  }
+  # Stands in for the agent-tick Edge Function that pg_cron calls. The app checks the bearer secret.
+  location = /functions/v1/agent-tick {
+    proxy_ignore_client_abort on;
+    rewrite ^ /api/agent/tick break;
+    proxy_pass http://$web;
+  }
+  location / { proxy_pass http://$web; }
+}

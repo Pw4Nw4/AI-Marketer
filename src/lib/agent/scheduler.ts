@@ -1,9 +1,10 @@
+import { sendingEnabled } from "@/lib/env";
 import type { createAdminClient } from "@/lib/supabase/admin";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
 export const AUTOPILOT_GOAL =
-  "Autopilot run: find 5-10 high-fit companies for the active ICP, verify each on its website, save the leads, score fit, and draft one personalized first-touch email per qualified lead. Use draft_email for each qualified lead. Stop when the batch is complete.";
+  "Find 5-10 high-fit companies for the active ICP, verify each on its website, save the leads, score fit, and draft one personalized first-touch email per qualified lead. Use draft_email for each qualified lead. Stop when the batch is complete.";
 
 // pg_cron ticks every 5 minutes, so allow a small margin under 24 hours. Each
 // business still gets at most one automatically scheduled run per day.
@@ -17,6 +18,7 @@ export const AUTOPILOT_MAX_STEPS = 40;
  * when cron ticks overlap.
  */
 export async function scheduleDueAutopilotRun(supabase: AdminClient): Promise<string | null> {
+  if (!sendingEnabled()) return null; // Autopilot can't run while email sending is off.
   const cutoff = new Date(Date.now() - AUTOPILOT_RUN_INTERVAL_MS).toISOString();
 
   const { data: candidateRows, error: candidateError } = await supabase

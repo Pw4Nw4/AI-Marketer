@@ -1,284 +1,308 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { getAnthropic, cachedSystem, MODELS, addUsage, emptyUsage, estimateCost } from "@/lib/anthropic";
+import { getAnthropic, cachedSystem, MODELS, addUsage, estimateCost, type Usage } from "@/lib/anthropic";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { AGENT_MASTER_SYSTEM } from "@/lib/prompts/system/agent-master";
 import { renderBusinessContext } from "@/lib/prompts/render";
+import type { Json, TablesInsert, Tables } from "@/lib/supabase/types";
 import { getTool, toolSchemas } from "./tools-registry";
 import type { AgentContext } from "./types";
 
-const STEP_BUDGET_MS = 45_000;
+const PASS_BUDGET_MS = 45_000;
+const LEASE_MS = 5 * 60_000;
 const MAX_TOKENS = 4096;
+const DEFAULT_GOAL = "Find high-fit leads and draft personalized first-touch emails.";
+const DEFAULT_DAILY_BUDGET_USD = 5;
 
-type StepOutcome = "continue" | "complete" | "budget_exhausted" | "max_steps" | "failed";
+export type StepOutcome =
+  | "complete"
+  | "yielded" // out of wall-clock time; call again to continue
+  | "max_steps"
+  | "budget_reached"
+  | "failed"
+  | "not_claimed"; // finished already, or another tick is advancing it
+
+type Db = ReturnType<typeof createAdminClient>;
+type Message = Anthropic.Messages.MessageParam;
 
 /**
- * Advance an agent run by one or more steps, up to a wall-clock budget.
- * Returns when stop_reason='end_turn', max_steps reached, or the budget is exhausted.
- * Always checkpoints state to agent_run_steps before returning.
+ * Advance an agent run until it finishes or this pass runs out of wall-clock time.
+ * Every message is saved to agent_run_steps as it happens, so an interrupted run
+ * resumes from its last saved step.
  */
 export async function advanceRun(runId: string): Promise<StepOutcome> {
   const supabase = createAdminClient();
-  const start = Date.now();
 
-  const { data: run, error: runErr } = await supabase
+  // Claim the run, so overlapping ticks can't both advance it.
+  const { data: run, error } = await supabase
     .from("agent_runs")
-    .select("*")
+    .update({ status: "running", locked_until: leaseUntil() })
     .eq("id", runId)
-    .single();
-  if (runErr || !run) throw new Error(`run not found: ${runId}`);
-  if (run.status === "complete" || run.status === "failed" || run.status === "cancelled") {
-    return "complete";
+    .in("status", ["scheduled", "running"])
+    .or(`locked_until.is.null,locked_until.lt.${new Date().toISOString()}`)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(`claim run ${runId}: ${error.message}`);
+  if (!run) return "not_claimed";
+
+  try {
+    return await advanceClaimedRun(supabase, run);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await updateRun(supabase, runId, {
+      status: "failed",
+      stop_reason: "error",
+      ended_at: new Date().toISOString(),
+      error: { message },
+    });
+    return "failed";
+  } finally {
+    await updateRun(supabase, runId, { locked_until: null });
   }
+}
 
-  // Mark running.
-  if (run.status === "scheduled") {
-    await supabase
-      .from("agent_runs")
-      .update({ status: "running", started_at: new Date().toISOString() })
-      .eq("id", runId);
-  }
+async function advanceClaimedRun(supabase: Db, run: Tables<"agent_runs">): Promise<StepOutcome> {
+  const start = Date.now();
+  const runId = run.id;
+  const businessId = run.business_id;
+  if (!run.started_at) await updateRun(supabase, runId, { started_at: new Date().toISOString() });
 
-  const ctx: AgentContext = {
-    runId,
-    businessId: run.business_id as string,
-    supabase,
-  };
-
-  // Build cached system blocks
-  const { data: business } = await supabase
+  const { data: business, error: businessErr } = await supabase
     .from("businesses")
     .select("*")
-    .eq("id", ctx.businessId)
+    .eq("id", businessId)
     .single();
-
-  // Enforce the per-business daily agent budget across all runs.
-  const dailyBudgetUsd = Math.max(0, Number((business as any)?.daily_agent_budget_usd ?? 5));
-  const budgetSince = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const { data: recentRuns } = await supabase
-    .from("agent_runs")
-    .select("id, cost_usd")
-    .eq("business_id", ctx.businessId)
-    .gte("created_at", budgetSince);
-  const otherSpendToday = ((recentRuns ?? []) as Array<{ id: string; cost_usd: unknown }>)
-    .filter((r) => r.id !== runId)
-    .reduce((sum, r) => sum + Number(r.cost_usd ?? 0), 0);
-
+  if (businessErr) throw new Error(`load business: ${businessErr.message}`);
   const { data: icp } = await supabase
     .from("icp_profiles")
     .select("*")
-    .eq("business_id", ctx.businessId)
+    .eq("business_id", businessId)
     .eq("is_active", true)
     .maybeSingle();
-  const businessCtxText = renderBusinessContext(business as any, icp as any);
+  const businessCtxText = renderBusinessContext(business, icp);
 
-  // Replay history into messages[]. Coalesce consecutive tool_result rows
-  // into one user message — Anthropic requires that all tool_results from a
-  // single assistant turn live in one user message immediately after it.
-  const { data: priorSteps } = await supabase
+  const budget = business.daily_agent_budget_usd ?? DEFAULT_DAILY_BUDGET_USD;
+  const spentByOtherRuns = await recentSpend(supabase, businessId, runId);
+
+  const { data: priorSteps, error: stepsErr } = await supabase
     .from("agent_run_steps")
     .select("role, message, step_number")
     .eq("run_id", runId)
     .order("step_number", { ascending: true });
+  if (stepsErr) throw new Error(`load steps: ${stepsErr.message}`);
 
-  const messages: Anthropic.Messages.MessageParam[] = [];
-  for (const s of priorSteps ?? []) {
-    const m = s.message as Anthropic.Messages.MessageParam;
-    if (s.role === "tool_result") {
-      const last = messages[messages.length - 1];
-      const blocks = Array.isArray(m.content) ? m.content : [];
-      if (
-        last &&
-        last.role === "user" &&
-        Array.isArray(last.content) &&
-        last.content.every((b: any) => b?.type === "tool_result")
-      ) {
-        (last.content as any[]).push(...blocks);
-      } else {
-        messages.push({ role: "user", content: [...blocks] as any });
-      }
-    } else {
-      messages.push(m);
-    }
-  }
+  const messages = replay(run.goal ?? DEFAULT_GOAL, priorSteps);
+  let stepNumber = priorSteps.at(-1)?.step_number ?? 0;
+  let turns = priorSteps.filter((s) => s.role === "assistant").length;
+  let cost = Number(run.cost_usd);
+  let usage: Usage = {
+    input_tokens: run.total_input_tokens,
+    output_tokens: run.total_output_tokens,
+    cache_creation_input_tokens: run.total_cache_write_tokens,
+    cache_read_input_tokens: run.total_cache_read_tokens,
+  };
 
-  if (messages.length === 0) {
-    messages.push({
-      role: "user",
-      content: (run.goal as string) ?? "Find high-fit leads and draft personalized first-touch emails.",
-    });
-  }
+  // Tools call Claude too (scoring, copywriting), so they report through this as well.
+  const recordUsage: AgentContext["recordUsage"] = (model, u) => {
+    usage = addUsage(usage, u);
+    cost += estimateCost(model, u);
+  };
+  const ctx: AgentContext = { runId, businessId, supabase, recordUsage };
 
-  let stepNumber = (run.step_count as number) ?? 0;
-  let totalUsage = emptyUsage();
-  let totalCost = Number(run.cost_usd ?? 0);
-
-  while (true) {
-    if (Date.now() - start > STEP_BUDGET_MS) {
-      // Persist accumulated counters and yield.
-      await persistRunCounters(supabase, runId, stepNumber, totalUsage, totalCost);
-      return "budget_exhausted";
-    }
-    if (stepNumber >= (run.max_steps as number)) {
-      await markComplete(supabase, runId, "max_steps");
-      return "max_steps";
-    }
-    if (otherSpendToday + totalCost >= dailyBudgetUsd) {
-      await persistRunCounters(supabase, runId, stepNumber, totalUsage, totalCost);
-      await markComplete(supabase, runId, "daily_budget_reached");
-      return "complete";
-    }
-
-    const callStart = Date.now();
-    let response: Anthropic.Messages.Message;
-    try {
-      response = await getAnthropic().messages.create({
-        model: MODELS.primary,
-        max_tokens: MAX_TOKENS,
-        temperature: 0.4,
-        system: [cachedSystem(AGENT_MASTER_SYSTEM), cachedSystem(businessCtxText)],
-        tools: toolSchemas(),
-        messages,
-      });
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      await supabase
-        .from("agent_runs")
-        .update({
-          status: "failed",
-          stop_reason: "error",
-          ended_at: new Date().toISOString(),
-          error: { message: errorMsg },
-        })
-        .eq("id", runId);
-      return "failed";
-    }
-    const latency = Date.now() - callStart;
-
+  const saveStep = async (step: Omit<TablesInsert<"agent_run_steps">, "run_id" | "step_number">) => {
     stepNumber += 1;
-    totalUsage = addUsage(totalUsage, response.usage);
-    totalCost += estimateCost(MODELS.primary, {
-      input_tokens: response.usage.input_tokens ?? 0,
-      output_tokens: response.usage.output_tokens ?? 0,
-      cache_creation_input_tokens: response.usage.cache_creation_input_tokens ?? 0,
-      cache_read_input_tokens: response.usage.cache_read_input_tokens ?? 0,
-    });
-
-    // Persist assistant message
-    const assistantMsg: Anthropic.Messages.MessageParam = {
-      role: "assistant",
-      content: response.content,
-    };
-    messages.push(assistantMsg);
-    await supabase.from("agent_run_steps").insert({
-      run_id: runId,
-      step_number: stepNumber,
-      role: "assistant",
-      message: assistantMsg,
-      latency_ms: latency,
-      input_tokens: response.usage.input_tokens ?? 0,
-      output_tokens: response.usage.output_tokens ?? 0,
-      cache_read_tokens: response.usage.cache_read_input_tokens ?? 0,
-      cache_creation_tokens: response.usage.cache_creation_input_tokens ?? 0,
-    });
-
-    if (response.stop_reason === "end_turn" || response.stop_reason === "stop_sequence") {
-      await persistRunCounters(supabase, runId, stepNumber, totalUsage, totalCost);
-      await markComplete(supabase, runId, "end_turn");
-      return "complete";
-    }
-
-    if (response.stop_reason !== "tool_use") {
-      // Unexpected stop reason. Log and end.
-      await persistRunCounters(supabase, runId, stepNumber, totalUsage, totalCost);
-      await markComplete(supabase, runId, response.stop_reason ?? "unknown");
-      return "complete";
-    }
-
-    // Execute every tool_use block in the response.
-    const toolUses = response.content.filter(
-      (b): b is Anthropic.Messages.ToolUseBlock => b.type === "tool_use",
-    );
-
-    const toolResults: Anthropic.Messages.ToolResultBlockParam[] = [];
-    for (const tu of toolUses) {
-      const tool = getTool(tu.name);
-      let outcome: { ok: true; result: unknown } | { ok: false; error: string };
-      const callT0 = Date.now();
-      if (!tool) {
-        outcome = { ok: false, error: `unknown_tool:${tu.name}` };
-      } else {
-        try {
-          outcome = await tool.handler(tu.input as Record<string, unknown>, ctx);
-        } catch (err) {
-          outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
-        }
-      }
-      const callDur = Date.now() - callT0;
-
-      const trbContent = outcome.ok
-        ? JSON.stringify(outcome.result).slice(0, 8000)
-        : JSON.stringify({ error: outcome.error });
-      const block: Anthropic.Messages.ToolResultBlockParam = {
-        type: "tool_result",
-        tool_use_id: tu.id,
-        content: trbContent,
-        is_error: !outcome.ok,
-      };
-      toolResults.push(block);
-
-      stepNumber += 1;
-      const toolResultMsg: Anthropic.Messages.MessageParam = {
-        role: "user",
-        content: [block],
-      };
-      await supabase.from("agent_run_steps").insert({
-        run_id: runId,
-        step_number: stepNumber,
-        role: "tool_result",
-        message: toolResultMsg,
-        tool_name: tu.name,
-        tool_input: tu.input as Record<string, unknown>,
-        tool_output: outcome.ok ? (outcome.result as Record<string, unknown>) : { error: outcome.error },
-        latency_ms: callDur,
-      });
-    }
-
-    // Append a single user message containing all tool_result blocks.
-    messages.push({ role: "user", content: toolResults });
-  }
-}
-
-async function persistRunCounters(
-  supabase: ReturnType<typeof createAdminClient>,
-  runId: string,
-  stepCount: number,
-  usage: ReturnType<typeof emptyUsage>,
-  cost: number,
-) {
-  await supabase
-    .from("agent_runs")
-    .update({
-      step_count: stepCount,
+    const { error } = await supabase
+      .from("agent_run_steps")
+      .insert({ ...step, run_id: runId, step_number: stepNumber });
+    if (error) throw new Error(`save step ${stepNumber}: ${error.message}`);
+  };
+  const saveProgress = () =>
+    updateRun(supabase, runId, {
+      step_count: stepNumber,
       total_input_tokens: usage.input_tokens,
       total_output_tokens: usage.output_tokens,
       total_cache_read_tokens: usage.cache_read_input_tokens,
       total_cache_write_tokens: usage.cache_creation_input_tokens,
-      cost_usd: Math.round(cost * 10000) / 10000,
-    })
-    .eq("id", runId);
-}
-
-async function markComplete(
-  supabase: ReturnType<typeof createAdminClient>,
-  runId: string,
-  stopReason: string,
-) {
-  await supabase
-    .from("agent_runs")
-    .update({
-      status: stopReason === "end_turn" ? "complete" : "complete",
+      cost_usd: Math.round(cost * 10_000) / 10_000,
+      locked_until: leaseUntil(),
+    });
+  const finish = async (stopReason: string) => {
+    await saveProgress();
+    await updateRun(supabase, runId, {
+      status: "complete",
       stop_reason: stopReason,
       ended_at: new Date().toISOString(),
-    })
-    .eq("id", runId);
+    });
+  };
+
+  // A pass that died between a tool call and its result leaves the call unanswered,
+  // which the API rejects. Answer it with an error so the agent can decide to retry.
+  for (const call of unansweredToolCalls(messages)) {
+    const block = toolResult(call.id, { ok: false, error: "interrupted before finishing; retry if needed" });
+    appendToolResults(messages, [block]);
+    await saveStep({
+      role: "tool_result",
+      message: { role: "user", content: [block] } as unknown as Json,
+      tool_name: call.name,
+      tool_input: call.input as Json,
+      tool_output: { error: "interrupted" },
+    });
+  }
+  if (messages.at(-1)?.role === "assistant") {
+    // The final answer was saved, but the pass died before marking the run complete.
+    await finish("end_turn");
+    return "complete";
+  }
+
+  while (true) {
+    if (spentByOtherRuns + cost >= budget) {
+      await finish("budget_reached");
+      return "budget_reached";
+    }
+    if (turns >= run.max_steps) {
+      await finish("max_steps");
+      return "max_steps";
+    }
+    if (Date.now() - start > PASS_BUDGET_MS) return "yielded";
+
+    const callStart = Date.now();
+    const response = await getAnthropic().messages.create(
+      {
+        model: MODELS.primary,
+        max_tokens: MAX_TOKENS,
+        system: [cachedSystem(AGENT_MASTER_SYSTEM), cachedSystem(businessCtxText)],
+        tools: toolSchemas(),
+        messages: withCacheBreakpoint(messages),
+      },
+      { timeout: 120_000, maxRetries: 1 },
+    );
+    turns += 1;
+    recordUsage(MODELS.primary, response.usage);
+
+    const assistantMsg: Message = { role: "assistant", content: response.content };
+    messages.push(assistantMsg);
+    await saveStep({
+      role: "assistant",
+      message: assistantMsg as unknown as Json,
+      latency_ms: Date.now() - callStart,
+      input_tokens: response.usage.input_tokens,
+      output_tokens: response.usage.output_tokens,
+      cache_read_tokens: response.usage.cache_read_input_tokens ?? 0,
+      cache_creation_tokens: response.usage.cache_creation_input_tokens ?? 0,
+    });
+
+    if (response.stop_reason !== "tool_use") {
+      await finish(response.stop_reason ?? "unknown");
+      return "complete";
+    }
+
+    const results: Anthropic.Messages.ToolResultBlockParam[] = [];
+    for (const call of response.content) {
+      if (call.type !== "tool_use") continue;
+      const toolStart = Date.now();
+      const outcome = await runTool(call, ctx);
+      const block = toolResult(call.id, outcome);
+      results.push(block);
+      await saveStep({
+        role: "tool_result",
+        message: { role: "user", content: [block] } as unknown as Json,
+        tool_name: call.name,
+        tool_input: call.input as Json,
+        tool_output: (outcome.ok ? outcome.result : { error: outcome.error }) as Json,
+        latency_ms: Date.now() - toolStart,
+      });
+    }
+    appendToolResults(messages, results);
+    await saveProgress();
+  }
+}
+
+type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string };
+
+async function runTool(call: Anthropic.Messages.ToolUseBlock, ctx: AgentContext): Promise<ToolOutcome> {
+  const tool = getTool(call.name);
+  if (!tool) return { ok: false, error: `unknown_tool:${call.name}` };
+  try {
+    return await tool.handler(call.input as Record<string, unknown>, ctx);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function toolResult(id: string, outcome: ToolOutcome): Anthropic.Messages.ToolResultBlockParam {
+  return {
+    type: "tool_result",
+    tool_use_id: id,
+    content: JSON.stringify(outcome.ok ? outcome.result : { error: outcome.error }).slice(0, 8000),
+    is_error: !outcome.ok,
+  };
+}
+
+/** Rebuild the conversation. The goal is always the first user message. */
+function replay(goal: string, steps: { role: string; message: Json }[]): Message[] {
+  const messages: Message[] = [{ role: "user", content: goal }];
+  for (const s of steps) {
+    const m = s.message as unknown as Message;
+    if (s.role === "tool_result") {
+      appendToolResults(messages, m.content as Anthropic.Messages.ToolResultBlockParam[]);
+    } else {
+      messages.push(m);
+    }
+  }
+  return messages;
+}
+
+/** All results for one assistant turn must share the single user message after it. */
+function appendToolResults(messages: Message[], blocks: Anthropic.Messages.ToolResultBlockParam[]) {
+  const last = messages.at(-1);
+  if (last?.role === "user" && Array.isArray(last.content)) last.content.push(...blocks);
+  else messages.push({ role: "user", content: [...blocks] });
+}
+
+function unansweredToolCalls(messages: Message[]): Anthropic.Messages.ToolUseBlockParam[] {
+  const i = messages.findLastIndex((m) => m.role === "assistant");
+  const calls = messages[i]?.content;
+  if (!Array.isArray(calls)) return [];
+  const results = messages[i + 1]?.content;
+  const answered = new Set(
+    Array.isArray(results) ? results.map((b) => (b.type === "tool_result" ? b.tool_use_id : "")) : [],
+  );
+  return calls.filter(
+    (b): b is Anthropic.Messages.ToolUseBlockParam => b.type === "tool_use" && !answered.has(b.id),
+  );
+}
+
+/** Cache the conversation so far; each turn then pays full price only for what's new. */
+function withCacheBreakpoint(messages: Message[]): Message[] {
+  const last = messages[messages.length - 1];
+  const blocks =
+    typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : last.content;
+  const content = blocks.map((b, i) =>
+    i === blocks.length - 1 ? { ...b, cache_control: { type: "ephemeral" as const } } : b,
+  ) as Anthropic.Messages.ContentBlockParam[];
+  return [...messages.slice(0, -1), { ...last, content }];
+}
+
+/** What this business's other runs cost over the last 24 hours. */
+async function recentSpend(supabase: Db, businessId: string, exceptRunId: string): Promise<number> {
+  const { data, error } = await supabase
+    .from("agent_runs")
+    .select("cost_usd")
+    .eq("business_id", businessId)
+    .neq("id", exceptRunId)
+    .gte("updated_at", new Date(Date.now() - 24 * 60 * 60_000).toISOString());
+  if (error) throw new Error(`load spend: ${error.message}`);
+  return data.reduce((sum, r) => sum + Number(r.cost_usd), 0);
+}
+
+function leaseUntil() {
+  return new Date(Date.now() + LEASE_MS).toISOString();
+}
+
+async function updateRun(
+  supabase: Db,
+  runId: string,
+  patch: Partial<TablesInsert<"agent_runs">>,
+) {
+  const { error } = await supabase.from("agent_runs").update(patch).eq("id", runId);
+  if (error) throw new Error(`update run ${runId}: ${error.message}`);
 }

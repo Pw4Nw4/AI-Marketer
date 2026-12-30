@@ -591,9 +591,7 @@ export function AutopilotSettingsForm({
             </div>
             <p className="text-[13px] leading-6 text-muted-foreground">
               Gmail and Microsoft 365 need an app password. Leave the username or password blank to
-              fall back to the SMTP login, or set IMAP_HOST, IMAP_PORT, IMAP_SECURITY,
-              IMAP_USERNAME, and IMAP_PASSWORD on the server. A saved IMAP password overrides those
-              variables.
+              fall back to the SMTP login saved here.
             </p>
             {(business.imap_last_checked_at || business.imap_last_error) && (
               <div className="space-y-1 rounded-xl border border-border/70 bg-white px-3.5 py-3 text-xs leading-5 text-muted-foreground">

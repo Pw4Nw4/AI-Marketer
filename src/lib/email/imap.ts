@@ -1,7 +1,9 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser, type HeaderValue, type ParsedMail } from "mailparser";
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { getEnvValue } from "@/lib/env";
+import { sendingEnabled } from "@/lib/env";
+import type { TablesUpdate } from "@/lib/supabase/types";
+import { resolvePublicHost } from "@/lib/scrape/public-fetch";
 import { extractEmailAddresses, ingestInboundReply } from "./replies";
 import type {
   ProviderBusiness,
@@ -67,42 +69,31 @@ export type ResolvedImapConfig = {
   mailbox: string;
 };
 
+/**
+ * Only the business's own settings. There is no server-wide fallback mailbox: any account could
+ * switch it on and read replies meant for someone else.
+ */
 export function resolveImapConfig(
   business: ImapBusiness,
   credentials?: SendingCredentials | null,
 ): ResolvedImapConfig {
-  const creds = credentials ?? {};
-  const host = nonEmpty(business.imap_host) ?? nonEmpty(getEnvValue("IMAP_HOST")) ?? "";
-  const rawSecurity =
-    nonEmpty(business.imap_security) ?? nonEmpty(getEnvValue("IMAP_SECURITY")) ?? "tls";
+  const rawSecurity = nonEmpty(business.imap_security) ?? "tls";
   const security = (IMAP_SECURITY_MODES as string[]).includes(rawSecurity)
     ? (rawSecurity as SmtpSecurity)
     : null;
-  const envPort = parsePort(getEnvValue("IMAP_PORT"));
-  const businessPort = parsePort(business.imap_port);
-  const port =
-    businessPort ??
-    envPort ??
-    (security === "tls" ? 993 : security === "starttls" || security === "none" ? 143 : null);
-  const username =
-    nonEmpty(business.imap_username) ??
-    nonEmpty(getEnvValue("IMAP_USERNAME")) ??
-    nonEmpty(business.smtp_username) ??
-    nonEmpty(getEnvValue("SMTP_USERNAME")) ??
-    nonEmpty(business.sender_email) ??
-    "";
-  const password =
-    (typeof creds.imap_password === "string" && creds.imap_password.trim()
-      ? creds.imap_password
-      : null) ??
-    nonEmpty(getEnvValue("IMAP_PASSWORD")) ??
-    (typeof creds.smtp_password === "string" && creds.smtp_password.trim()
-      ? creds.smtp_password
-      : null) ??
-    nonEmpty(getEnvValue("SMTP_PASSWORD")) ??
-    "";
-  const mailbox = nonEmpty(business.imap_mailbox) ?? "INBOX";
-  return { host, port, security, username, password, mailbox };
+  return {
+    host: nonEmpty(business.imap_host) ?? "",
+    port: parsePort(business.imap_port) ?? (security === "tls" ? 993 : security ? 143 : null),
+    security,
+    username:
+      nonEmpty(business.imap_username) ??
+      nonEmpty(business.smtp_username) ??
+      nonEmpty(business.sender_email) ??
+      "",
+    password:
+      [credentials?.imap_password, credentials?.smtp_password].find((p) => p?.trim()) ?? "",
+    mailbox: nonEmpty(business.imap_mailbox) ?? "INBOX",
+  };
 }
 
 export function imapStatus(
@@ -187,7 +178,7 @@ const MAX_MESSAGES_PER_BUSINESS = 25;
 async function updateBusinessImapState(
   supabase: AdminClient,
   businessId: string,
-  fields: Record<string, unknown>,
+  fields: TablesUpdate<"businesses">,
 ): Promise<void> {
   await supabase.from("businesses").update(fields).eq("id", businessId);
 }
@@ -221,8 +212,20 @@ export async function pollImapRepliesForBusiness(
   const now = opts.now ?? new Date();
   const maxMessages = opts.maxMessages ?? MAX_MESSAGES_PER_BUSINESS;
   const nowIso = now.toISOString();
+  let address: string;
+  try {
+    address = await resolvePublicHost(cfg.host);
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    await updateBusinessImapState(supabase, businessId, {
+      imap_last_checked_at: nowIso,
+      imap_last_error: error.slice(0, 500),
+    });
+    return { ok: false, business_id: businessId, mailbox: cfg.mailbox, error };
+  }
   const client = new ImapFlow({
-    host: cfg.host,
+    host: address,
+    servername: cfg.host,
     port: cfg.port ?? 993,
     secure: cfg.security === "tls",
     doSTARTTLS: cfg.security === "starttls" ? true : cfg.security === "none" ? false : undefined,
@@ -332,7 +335,7 @@ export async function pollImapRepliesForBusiness(
     const lastUidToStore = highestUid > 0 ? highestUid : null;
     await updateBusinessImapState(supabase, businessId, {
       imap_last_uid: lastUidToStore,
-      imap_uidvalidity: uidValidity,
+      imap_uidvalidity: Number(uidValidity),
       imap_last_checked_at: nowIso,
       imap_last_error: null,
     });
@@ -396,6 +399,9 @@ export async function pollImapReplies(
   supabase: AdminClient,
   opts: { now?: Date; maxBusinesses?: number; timeBudgetMs?: number } = {},
 ): Promise<ImapTickResult> {
+  if (!sendingEnabled()) {
+    return { checked: 0, recorded: 0, duplicates: 0, skipped: 0, errors: 0, results: [] };
+  }
   const now = opts.now ?? new Date();
   const startedAt = Date.now();
   const timeBudgetMs = opts.timeBudgetMs ?? 40_000;

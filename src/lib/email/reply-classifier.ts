@@ -288,7 +288,6 @@ async function classifyWithAi(input: ReplySignalInput): Promise<ReplyCategory | 
     const res = await getAnthropic().messages.create({
       model: MODELS.cheap,
       max_tokens: 30,
-      temperature: 0,
       system:
         'You sort replies to a B2B cold sales email into exactly one category: "interested", "not_interested", or "out_of_office". "out_of_office" includes automatic replies, vacation, leave, and delayed-response notices. "not_interested" includes declines, opt-outs, wrong-person replies, and "not now". "interested" is a positive human response that asks for more or agrees to talk. Return JSON only: {"category":"..."}',
       messages: [

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { env } from "@/lib/env";
+import { env, sendingEnabled } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { effectiveSender, normalizeDomainSettings } from "@/lib/autopilot";
 import {
@@ -27,6 +27,7 @@ export type SendTickResult = {
   held: number;
   skipped: number;
   results: Array<Record<string, unknown>>;
+  disabled?: true;
 };
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -71,6 +72,15 @@ async function markFailed(
     status: "failed",
     error: { reason },
   });
+}
+
+// Put a claimed draft back in the queue untouched, to try again on the next tick.
+async function release(supabase: AdminClient, draftId: string): Promise<void> {
+  await supabase
+    .from("email_drafts")
+    .update({ status: "approved" })
+    .eq("id", draftId)
+    .eq("status", "sending");
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -121,8 +131,13 @@ async function suppressLead(supabase: AdminClient, leadId: string, reason: strin
  * Send every approved draft that is due, subject to autopilot state, daily
  * limits, the suppression list, the deterministic safety gate, and atomic
  * draft claiming so concurrent ticks never send the same email twice.
+ *
+ * A safety check that can't be read counts as failed: the draft goes back in the queue.
  */
 export async function processApprovedDrafts(opts: { now?: Date } = {}): Promise<SendTickResult> {
+  if (!sendingEnabled()) {
+    return { processed: 0, sent: 0, failed: 0, held: 0, skipped: 0, results: [], disabled: true };
+  }
   const supabase = createAdminClient();
   const now = opts?.now ?? new Date();
   const nowIso = now.toISOString();
@@ -163,8 +178,9 @@ export async function processApprovedDrafts(opts: { now?: Date } = {}): Promise<
       "id, business_id, lead_id, subject, body_markdown, body_html, from_name, from_email, auto_approved, scheduled_at",
     )
     .eq("status", "approved")
-    .or(`scheduled_at.is.null,scheduled_at.lte.${nowIso}`)
-    .order("scheduled_at", { ascending: true, nullsFirst: true })
+    // Drafts approved while sending was off have no scheduled_at, so this never picks them up.
+    .lte("scheduled_at", nowIso)
+    .order("scheduled_at", { ascending: true })
     .limit(MAX_DRAFTS_SCANNED);
   if (draftError) throw new Error(`load_drafts_failed: ${draftError.message}`);
 
@@ -288,18 +304,19 @@ export async function processApprovedDrafts(opts: { now?: Date } = {}): Promise<
     // Re-read the kill switch right after claiming. This closes the window
     // between loading the batch and sending, so "Pause everything" and turning
     // Autopilot off take effect on the very next draft in the batch.
-    const { data: freshBusiness } = await supabase
+    const { data: fresh } = await supabase
       .from("businesses")
       .select("autopilot_enabled, sending_paused")
       .eq("id", businessId)
       .maybeSingle();
-    const fresh = (freshBusiness ?? {}) as { autopilot_enabled?: boolean; sending_paused?: boolean };
+    if (!fresh) {
+      await release(supabase, draftId);
+      skipped += 1;
+      results.push({ id: draftId, skipped: "pause_check_failed" });
+      continue;
+    }
     if (fresh.sending_paused) {
-      await supabase
-        .from("email_drafts")
-        .update({ status: "approved" })
-        .eq("id", draftId)
-        .eq("status", "sending");
+      await release(supabase, draftId);
       skipped += 1;
       results.push({ id: draftId, skipped: "sending_paused" });
       continue;
@@ -326,11 +343,17 @@ export async function processApprovedDrafts(opts: { now?: Date } = {}): Promise<
 
     // Re-read the lead after claiming. A reply may have arrived after the batch
     // was loaded; cancel the draft instead of sending or logging a failure.
-    const { data: freshLeadRow } = await supabase
+    const { data: freshLeadRow, error: freshLeadError } = await supabase
       .from("leads")
       .select("status, disqualifier_reason")
       .eq("id", leadId)
       .maybeSingle();
+    if (freshLeadError) {
+      await release(supabase, draftId);
+      skipped += 1;
+      results.push({ id: draftId, skipped: "lead_check_failed" });
+      continue;
+    }
     if (!freshLeadRow) {
       await markFailed(supabase, d, "lead_not_found", provider);
       failed += 1;
@@ -372,12 +395,18 @@ export async function processApprovedDrafts(opts: { now?: Date } = {}): Promise<
     }
 
     // Suppression list: opt-outs, bounces, and complaints are permanent.
-    const { data: suppressed } = await supabase
+    const { data: suppressed, error: suppressionError } = await supabase
       .from("unsubscribes")
       .select("id, reason")
       .eq("business_id", businessId)
       .eq("email", to)
       .maybeSingle();
+    if (suppressionError) {
+      await release(supabase, draftId);
+      skipped += 1;
+      results.push({ id: draftId, skipped: "suppression_check_failed" });
+      continue;
+    }
     if (suppressed) {
       const reason = `suppressed:${(suppressed as { reason?: string | null }).reason ?? "unsubscribed"}`;
       await markFailed(supabase, d, reason, provider);
@@ -388,13 +417,19 @@ export async function processApprovedDrafts(opts: { now?: Date } = {}): Promise<
     }
 
     // First-touch only: never send a second initial email to the same lead.
-    const { data: priorSends } = await supabase
+    const { data: priorSends, error: priorSendsError } = await supabase
       .from("email_sends")
       .select("id")
       .eq("lead_id", leadId)
       .in("status", SENT_STATUSES)
       .limit(1);
-    if (priorSends && priorSends.length > 0) {
+    if (priorSendsError) {
+      await release(supabase, draftId);
+      skipped += 1;
+      results.push({ id: draftId, skipped: "prior_send_check_failed" });
+      continue;
+    }
+    if (priorSends.length > 0) {
       await markFailed(supabase, d, "already_contacted", provider);
       failed += 1;
       results.push({ id: draftId, error: "already_contacted" });
@@ -443,10 +478,19 @@ export async function processApprovedDrafts(opts: { now?: Date } = {}): Promise<
     // window between loading the batch and sending after a reply arrives.
     // record_lead_reply cancels queued drafts (including a claimed 'sending'
     // draft) and sets the lead to 'replied' in one transaction.
-    const [{ data: finalLeadRow }, { data: finalDraftRow }] = await Promise.all([
+    const [
+      { data: finalLeadRow, error: finalLeadError },
+      { data: finalDraftRow, error: finalDraftError },
+    ] = await Promise.all([
       supabase.from("leads").select("status").eq("id", leadId).maybeSingle(),
       supabase.from("email_drafts").select("status").eq("id", draftId).maybeSingle(),
     ]);
+    if (finalLeadError || finalDraftError) {
+      await release(supabase, draftId);
+      skipped += 1;
+      results.push({ id: draftId, skipped: "final_check_failed" });
+      continue;
+    }
     if (!finalLeadRow) {
       await markFailed(supabase, d, "lead_not_found", provider);
       failed += 1;

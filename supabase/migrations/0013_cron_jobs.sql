@@ -1,10 +1,13 @@
 -- ────────────────────────────────────────────────────────────────────────────
--- Schedule the agent-tick and send-tick Edge Functions via pg_cron.
--- These call the deployed Edge Function URLs using pg_net.
--- Configure your project URL in app.settings.project_url before applying:
+-- Schedule the agent-tick Edge Function via pg_cron + pg_net.
 --
---   alter database postgres set "app.settings.project_url" = 'https://<ref>.supabase.co';
---   alter database postgres set "app.settings.cron_secret" = '<INTERNAL_AGENT_TICK_SECRET>';
+-- The URL and secret are read from Supabase Vault each time the job fires.
+-- Until both exist the job does nothing. Add them once, in the SQL editor:
+--
+--   select vault.create_secret('https://<ref>.supabase.co', 'project_url');
+--   select vault.create_secret('<INTERNAL_AGENT_TICK_SECRET>', 'cron_secret');
+--
+-- send-tick is deliberately NOT scheduled: email sending is off.
 -- ────────────────────────────────────────────────────────────────────────────
 
 -- agent-tick: every 5 minutes
@@ -13,28 +16,14 @@ select cron.schedule(
   '*/5 * * * *',
   $$
   select net.http_post(
-    url := current_setting('app.settings.project_url') || '/functions/v1/agent-tick',
+    url := u.decrypted_secret || '/functions/v1/agent-tick',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
-      'Authorization', 'Bearer ' || current_setting('app.settings.cron_secret')
+      'Authorization', 'Bearer ' || s.decrypted_secret
     ),
     body := '{}'::jsonb
-  );
-  $$
-);
-
--- send-tick: every 1 minute
-select cron.schedule(
-  'send-tick',
-  '* * * * *',
-  $$
-  select net.http_post(
-    url := current_setting('app.settings.project_url') || '/functions/v1/send-tick',
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'Authorization', 'Bearer ' || current_setting('app.settings.cron_secret')
-    ),
-    body := '{}'::jsonb
-  );
+  )
+  from vault.decrypted_secrets u, vault.decrypted_secrets s
+  where u.name = 'project_url' and s.name = 'cron_secret';
   $$
 );

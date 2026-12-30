@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
+import { advanceRun } from "@/lib/agent/loop";
 import { createClient } from "@/lib/supabase/server";
 import { AUTOPILOT_GOAL, AUTOPILOT_MAX_STEPS } from "@/lib/agent/scheduler";
 
@@ -56,5 +57,13 @@ export async function POST(req: Request) {
     .single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+  // Work on the run once the response is sent. If the host cuts this off (serverless
+  // time limits), the agent-tick cron job picks the run up where it stopped.
+  after(async () => {
+    while ((await advanceRun(run.id)) === "yielded");
+  });
+
   return NextResponse.json({ run_id: run.id });
 }
+
+export const maxDuration = 60;

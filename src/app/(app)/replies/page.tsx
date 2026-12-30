@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader } from "@/components/ui/page-header";
 import { requireUser } from "@/lib/auth/require-user";
+import { sendingEnabled } from "@/lib/env";
 import { formatUtc } from "@/lib/ui/present";
 
 export const metadata = { title: "Replies" };
@@ -90,14 +91,18 @@ export default async function RepliesPage() {
         <EmptyState
           icon={<Inbox className="h-5 w-5" />}
           title="No replies yet"
-          description="Set up Resend inbound, IMAP mailbox polling, or the signed reply webhook in Settings. Replies appear here as soon as they arrive."
+          description={
+            sendingEnabled()
+              ? "Set up Resend inbound, IMAP mailbox polling, or the signed reply webhook in Settings. Replies appear here as soon as they arrive."
+              : "Email sending is off, so replies go to the mailbox you send from. They are not collected here."
+          }
           action={
-            <Button asChild size="sm">
+            sendingEnabled() && (<Button asChild size="sm">
               <Link href="/settings">
                 <Settings2 className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
                 Open reply settings
               </Link>
-            </Button>
+            </Button>)
           }
         />
       ) : (

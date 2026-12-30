@@ -47,13 +47,8 @@ enable_signup = true
 double_confirm_changes = true
 enable_confirmations = false
 
-[edge_runtime]
-enabled = true
-policy = "oneshot"
-inspector_port = 8083
-
-# The cron functions are cron drivers. pg_cron authenticates with the shared
-# INTERNAL_AGENT_TICK_SECRET bearer token, which the functions verify.
+# Called by pg_cron with INTERNAL_AGENT_TICK_SECRET (not a Supabase JWT), which
+# each function checks itself.
 [functions.agent-tick]
 verify_jwt = false
 
@@ -62,3 +57,8 @@ verify_jwt = false
 
 [functions.reply-tick]
 verify_jwt = false
+
+[edge_runtime]
+enabled = true
+policy = "oneshot"
+inspector_port = 8083

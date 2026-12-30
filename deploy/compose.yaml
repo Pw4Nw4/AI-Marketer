@@ -1,0 +1,104 @@
+# F09 Reach as a Coolify "Docker Compose" service. No secrets here: values are Coolify environment variables.
+# The f09reach-* images are built on the server (see deploy/README.md); Coolify does not build or pull them.
+services:
+  db:
+    image: f09reach-db:17.6.1.136
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 1g
+    shm_size: 128mb
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${REACH_DB_PASSWORD}
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    volumes:
+      - f09reach-data:/var/lib/postgresql/data
+      # Holds the key that decrypts Supabase Vault. Losing it loses the saved secrets.
+      - f09reach-config:/etc/postgresql-custom
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  auth:
+    image: supabase/gotrue:v2.200.0
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: https://__HOST__/auth/v1
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${REACH_DB_PASSWORD}@db:5432/postgres
+      GOTRUE_DB_MAX_POOL_SIZE: "10"
+      GOTRUE_DB_MAX_IDLE_POOL_SIZE: "10"
+      GOTRUE_DB_CONN_MAX_IDLE_TIME: 1s
+      GOTRUE_SITE_URL: https://__HOST__
+      GOTRUE_JWT_SECRET: ${REACH_JWT_SECRET}
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      # Set to true once everyone who needs an account has one.
+      GOTRUE_DISABLE_SIGNUP: ${REACH_DISABLE_SIGNUP}
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      # There is no mail server, so new accounts cannot confirm by email.
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_PASSWORD_MIN_LENGTH: "10"
+  rest:
+    image: postgrest/postgrest:v14.18
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${REACH_DB_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_MAX_ROWS: "1000"
+      PGRST_JWT_SECRET: ${REACH_JWT_SECRET}
+  web:
+    image: f09reach-web:__TAG__
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      NEXT_PUBLIC_SUPABASE_URL: https://__HOST__
+      NEXT_PUBLIC_APP_URL: https://__HOST__
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      INTERNAL_AGENT_TICK_SECRET: ${INTERNAL_AGENT_TICK_SECRET}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      TAVILY_API_KEY: ${TAVILY_API_KEY}
+      SERPER_API_KEY: ${SERPER_API_KEY}
+    # The server reaches Supabase by its public name, through this machine's own proxy.
+    extra_hosts:
+      - "__HOST__:host-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+  gateway:
+    image: f09reach-gateway:__TAG__
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 128m
+    depends_on:
+      - auth
+      - rest
+      - web
+    environment:
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+volumes:
+  f09reach-data:
+  f09reach-config:

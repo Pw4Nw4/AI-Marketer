@@ -220,24 +220,11 @@ $$;
 revoke all on function public.record_lead_reply(
   uuid, uuid, text, text, text, text, text, text, text, text, text, text, text,
   boolean, boolean, boolean, timestamptz
-) from public;
+) from public, anon, authenticated;
 grant execute on function public.record_lead_reply(
   uuid, uuid, text, text, text, text, text, text, text, text, text, text, text,
   boolean, boolean, boolean, timestamptz
 ) to service_role;
 
--- Poll configured reply mailboxes every minute (same cron settings as 0013).
-select cron.schedule(
-  'reply-tick',
-  '* * * * *',
-  $$
-  select net.http_post(
-    url := current_setting('app.settings.project_url') || '/functions/v1/reply-tick',
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'Authorization', 'Bearer ' || current_setting('app.settings.cron_secret')
-    ),
-    body := '{}'::jsonb
-  );
-  $$
-);
+-- reply-tick is deliberately NOT scheduled, like send-tick: email sending is off, so there are
+-- no replies to look for. See "Turning email sending on" in README.md.

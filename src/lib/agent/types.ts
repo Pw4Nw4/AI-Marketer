@@ -5,6 +5,8 @@ export type AgentContext = {
   businessId: string;
   /** Service-role Supabase client. Bypasses RLS. */
   supabase: ReturnType<typeof import("@/lib/supabase/admin").createAdminClient>;
+  /** Count a Claude call made inside a tool towards the run's cost and budget. */
+  recordUsage: (model: string, usage: Anthropic.Messages.Usage) => void;
 };
 
 export type ToolHandler = (

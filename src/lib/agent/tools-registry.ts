@@ -5,16 +5,15 @@ import { scrapeUrlTool } from "@/lib/tools/scrape-url";
 import { saveLeadTool } from "@/lib/tools/save-lead";
 import { scoreLeadFitTool } from "@/lib/tools/score-lead-fit";
 import { draftEmailTool } from "@/lib/tools/draft-email";
-import { queueEmailTool } from "@/lib/tools/queue-email";
 import { updateIcpTool } from "@/lib/tools/update-icp";
 
+// queue_email is left out while email sending is off: there is nothing to schedule.
 export const TOOLS: ToolDef[] = [
   webSearchTool,
   scrapeUrlTool,
   saveLeadTool,
   scoreLeadFitTool,
   draftEmailTool,
-  queueEmailTool,
   updateIcpTool,
 ];
 

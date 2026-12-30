@@ -5,6 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getAutopilotReadiness, normalizeDomainSettings } from "@/lib/autopilot";
 import { loadSendingCredentials } from "@/lib/email/providers";
 import { imapStatus } from "@/lib/email/imap";
+import { sendingEnabled } from "@/lib/env";
+import type { TablesUpdate } from "@/lib/supabase/types";
 
 const httpUrl = z
   .string()
@@ -56,6 +58,13 @@ export async function POST(req: Request) {
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
+  if (!sendingEnabled()) {
+    return NextResponse.json(
+      { error: "sending_disabled", message: "Email sending is off on this server." },
+      { status: 403 },
+    );
+  }
+
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_body", details: parsed.error.flatten() }, { status: 400 });
@@ -72,8 +81,7 @@ export async function POST(req: Request) {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const current = business as any;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const update: Record<string, any> = {};
+  const update: TablesUpdate<"businesses"> = {};
 
   if (data.autopilot_daily_email_limit !== undefined) {
     update.autopilot_daily_email_limit = data.autopilot_daily_email_limit;
